@@ -5,6 +5,7 @@ export interface OwnerEnv {
   PLATFORM_OWNER_PASSWORD_SALT?: string;
   PLATFORM_OWNER_PASSWORD_HASH?: string;
   PLATFORM_ALLOWED_ORIGIN?: string;
+  PLATFORM_OWNER_TOTP_SECRET?: string;
 }
 const response=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","access-control-allow-origin":"null"}});
 const failure=(message:string,status=400)=>response({error:message},status);
@@ -21,12 +22,47 @@ function safeEqual(a:string,b:string){
   let difference=0;for(let i=0;i<a.length;i++)difference|=a.charCodeAt(i)^b.charCodeAt(i);
   return difference===0;
 }
+async function verifyTotp(secret: string, code: string, db: D1Database): Promise<boolean> {
+  if (!/^[0-9]{6}$/.test(code)) return false;
+  const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0, buffer = 0;
+  const bytes: number[] = [];
+  for (const char of secret.toUpperCase().replace(/=+$/, "")) {
+    const digit = base32.indexOf(char);
+    if (digit < 0) throw new Error("Invalid owner authenticator secret.");
+    buffer = (buffer << 5) | digit;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buffer >>> bits) & 255);
+    }
+  }
+  if (bytes.length < 20) throw new Error("Owner authenticator secret is too short.");
+  const key = await crypto.subtle.importKey("raw", Uint8Array.from(bytes), {name:"HMAC",hash:"SHA-1"}, false, ["sign"]);
+  const step = Math.floor(Date.now()/30_000);
+  for (const candidate of [step,step-1,step+1]) {
+    const counter = new DataView(new ArrayBuffer(8));
+    counter.setBigUint64(0,BigInt(candidate));
+    const mac = new DataView(await crypto.subtle.sign("HMAC",key,counter));
+    const offset = mac.getUint8(mac.byteLength-1) & 15;
+    const expected = String(((mac.getUint32(offset) & 0x7fffffff) % 1_000_000)).padStart(6,"0");
+    if (!safeEqual(code,expected)) continue;
+    const consumed = await db.prepare(
+      `INSERT INTO platform_owner_totp(id,last_step) VALUES(1,?)
+       ON CONFLICT(id) DO UPDATE SET last_step=excluded.last_step WHERE excluded.last_step>last_step
+       RETURNING last_step`
+    ).bind(candidate).first();
+    return !!consumed;
+  }
+  return false;
+}
+
 async function authorized(req:Request,env:OwnerEnv){
   const bearer=req.headers.get("authorization");
   if(!bearer?.startsWith("Bearer "))return false;
   const token=bearer.slice(7);
   if(!/^[0-9a-f]{64}$/i.test(token))return false;
-  const row=await env.DB.prepare("SELECT token_hash FROM platform_owner_sessions WHERE token_hash=? AND expires_at>datetime('now')").bind(await digest(token)).first();
+  const row=await env.DB.prepare("SELECT token_hash FROM platform_owner_sessions WHERE token_hash=? AND expires_at>datetime('now') AND (?=0 OR mfa_verified=1)").bind(await digest(token),Number(!!env.PLATFORM_OWNER_TOTP_SECRET)).first();
   return !!row;
 }
 export async function handleOwnerRequest(req:Request,env:OwnerEnv,url:URL):Promise<Response>{
@@ -43,20 +79,27 @@ export async function handleOwnerRequest(req:Request,env:OwnerEnv,url:URL):Promi
   if(path==="/api/owner/login" && req.method==="POST"){
     // Per-client windowed rate limit in D1. Apply Cloudflare WAF rate limits as defense in depth.
     const fingerprint=await digest((req.headers.get("cf-connecting-ip")||"unknown")+"|platform-owner");
-    await env.DB.prepare("INSERT OR IGNORE INTO platform_login_attempts(fingerprint) VALUES(?)").bind(fingerprint).run();
-    await env.DB.prepare("UPDATE platform_login_attempts SET attempts=0,window_start=CURRENT_TIMESTAMP WHERE fingerprint=? AND window_start<datetime('now','-15 minutes')").bind(fingerprint).run();
-    const attempt=await env.DB.prepare("SELECT attempts FROM platform_login_attempts WHERE fingerprint=?").bind(fingerprint).first<{attempts:number}>();
-    if((attempt?.attempts||0)>=5)return deny("Too many attempts. Try again in 15 minutes.",429);
-    const body=await req.json().catch(()=>({})) as {password?:string};
-    const password=typeof body.password==="string"?body.password:"";
+    const attempt = await env.DB.prepare(
+      `INSERT INTO platform_login_attempts(fingerprint,attempts) VALUES(?,1)
+       ON CONFLICT(fingerprint) DO UPDATE SET
+         attempts=CASE WHEN window_start<=datetime('now','-15 minutes') THEN 1 ELSE attempts+1 END,
+         window_start=CASE WHEN window_start<=datetime('now','-15 minutes') THEN CURRENT_TIMESTAMP ELSE window_start END
+       WHERE attempts<5 OR window_start<=datetime('now','-15 minutes')
+       RETURNING attempts`
+    ).bind(fingerprint).first();
+    if (!attempt) return deny("Too many attempts. Try again in 15 minutes.",429);
+    const body=await req.json().catch(()=>null) as {password?:string;code?:string}|null;
+    const password=typeof body?.password==="string"?body.password:"";
+    if (!password || password.length>128) return deny("Invalid platform owner credentials.",401);
     const hash=await derive(password,env.PLATFORM_OWNER_PASSWORD_SALT);
-    if(!safeEqual(hash,env.PLATFORM_OWNER_PASSWORD_HASH.toLowerCase())){
-      await env.DB.prepare("UPDATE platform_login_attempts SET attempts=attempts+1 WHERE fingerprint=?").bind(fingerprint).run();
-      return deny("Invalid platform owner credentials.",401);
+    if(!safeEqual(hash,env.PLATFORM_OWNER_PASSWORD_HASH.toLowerCase())) return deny("Invalid platform owner credentials.",401);
+    const secret=env.PLATFORM_OWNER_TOTP_SECRET;
+    if(secret && !await verifyTotp(secret,typeof body?.code==="string"?body.code:"",env.DB)) {
+      return deny("Enter a valid, unused authenticator code.",401);
     }
-    await env.DB.prepare("UPDATE platform_login_attempts SET attempts=0 WHERE fingerprint=?").bind(fingerprint).run();
     const token=bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
-    await env.DB.prepare("INSERT INTO platform_owner_sessions(token_hash,expires_at) VALUES(?,datetime('now','+30 minutes'))").bind(await digest(token)).run();
+    await env.DB.prepare("INSERT INTO platform_owner_sessions(token_hash,expires_at,mfa_verified) VALUES(?,datetime('now','+30 minutes'),?)")
+      .bind(await digest(token),Number(!!secret)).run();
     await env.DB.prepare("INSERT INTO platform_owner_audit(action,details) VALUES('LOGIN','Owner signed in')").run();
     return send({token,expiresInMinutes:30});
   }

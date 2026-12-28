@@ -131,7 +131,7 @@ function TeacherAttendancePortal({classes,students,chooseClass,done}:{classes:C[
 
 function TeacherPeriodAttendance({classId,done}:{classId:number;done:()=>void}){
   const[error,setError]=useState("");
-  const[date,setDate]=useState(new Date().toISOString().slice(0,10));
+  const[date,setDate]=useState(new Date(Date.now()+330*60_000).toISOString().slice(0,10));
   const[selections,setSelections]=useState<Record<number,string>>({});
   const[busy,setBusy]=useState(false);
   const statuses=[{value:"ARRIVED",label:"Arrived",symbol:"✓"},{value:"DELAYED",label:"Delayed",symbol:"◷"},{value:"RELIEF",label:"Relief",symbol:"↔"},{value:"NO TEACHER PRESENTED",label:"Not arrived",symbol:"✕"}];
@@ -160,7 +160,7 @@ function TeacherPeriodAttendance({classId,done}:{classId:number;done:()=>void}){
 }
 
 function Attendance({students,classes,done}:{students:S[];classes:C[];done:()=>void}){
-  const[classId,setClassId]=useState(0),[date,setDate]=useState(new Date().toISOString().slice(0,10)),[marks,setMarks]=useState<Record<number,string>>({}),[reason,setReason]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const[classId,setClassId]=useState(0),[date,setDate]=useState(new Date(Date.now()+330*60_000).toISOString().slice(0,10)),[marks,setMarks]=useState<Record<number,string>>({}),[reason,setReason]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
   const key="maestro_draft_"+classId+"_"+date;
   useEffect(()=>{setClassId(students[0]?.class_id||0)},[students]);
   useEffect(()=>{if(!classId)return;try{const saved=JSON.parse(localStorage.getItem(key)||"{}");setMarks(saved.marks||{});setReason(saved.reason||"")}catch{setMarks({});setReason("")}},[key,classId]);
@@ -373,6 +373,7 @@ function SettingsPage({isAdmin,canReviewPrivacy,classes,school,refresh,onSchoolU
 
     <div className="settingsAccordionList">\n      <details className="settingsAccordion"><summary><span><Icon name="settings"/>Language / භාෂාව / மொழி</span><b>⌄</b></summary><div className="accordionBody"><label>App language<select value={language} onChange={e=>setLanguage(e.target.value as MaestroLanguage)}><option value="en">English</option><option value="si">සිංහල</option><option value="ta">தமிழ்</option></select></label><p className="settingsHint">Navigation translations are available now. Full form and report translations are being prepared.</p></div></details>\n      <details className="settingsAccordion"><summary><span><Icon name="settings"/>App updates</span><b>⌄</b></summary><div className="accordionBody"><p>Installed build: {window.MaestroAndroid?.getBuildNumber?.()??"Web version"}</p><button type="button" onClick={()=>window.MaestroAndroid?.checkForUpdates ? window.MaestroAndroid.checkForUpdates() : window.open("https://github.com/Mhd-Azeem/iOS-team-maestro/releases","_blank","noopener,noreferrer")}>Check for updates</button></div></details>
       {isAdmin&&<div className="settingsGroupHeading"><span>School administration</span><small>Administrator only</small></div>}
+      {isAdmin&&<AttendancePolicySettings/>}
       {isAdmin&&<details className="settingsAccordion">
         <summary><span><Icon name="school"/>School Logo</span><b>⌄</b></summary>
         <div className="accordionBody brandingCard">
@@ -426,6 +427,39 @@ function SettingsPage({isAdmin,canReviewPrivacy,classes,school,refresh,onSchoolU
   </div>
 }
 
+function AttendancePolicySettings(){
+  const [deadline,setDeadline]=useState("");
+  const [allowEdit,setAllowEdit]=useState(true);
+  const [loaded,setLoaded]=useState(false);
+  const [message,setMessage]=useState("");
+  const [saving,setSaving]=useState(false);
+  useEffect(()=>{
+    api("/api/settings").then(settings=>{
+      setDeadline(settings.submission_deadline??"");
+      setAllowEdit(settings.allow_attendance_edit!==0);
+      setLoaded(true);
+    }).catch(e=>setMessage(e.message));
+  },[]);
+  return <details className="settingsAccordion">
+    <summary><span><Icon name="settings"/>Attendance locks</span><b>⌄</b></summary>
+    <form className="accordionBody" onSubmit={async e=>{
+      e.preventDefault();
+      setSaving(true);
+      setMessage("");
+      try{
+        await api("/api/settings",{method:"PATCH",body:JSON.stringify({submission_deadline:deadline,allow_attendance_edit:Number(allowEdit)})});
+        setMessage("Attendance settings saved.");
+      }catch(e){setMessage(e instanceof Error?e.message:"Settings could not be saved.")}
+      finally{setSaving(false)}
+    }}>
+      <label>Daily deadline (Sri Lanka time)<input type="time" value={deadline} disabled={!loaded} onChange={e=>setDeadline(e.target.value)}/></label>
+      <small>Leave the time blank to allow submissions for past dates.</small>
+      <label><input type="checkbox" checked={allowEdit} disabled={!loaded} onChange={e=>setAllowEdit(e.target.checked)}/> Allow corrections to submitted records</label>
+      <button disabled={!loaded||saving}>Save attendance settings</button>
+      {message&&<p role="status">{message}</p>}
+    </form>
+  </details>
+}
 function Icon({name}:{name:string}){const paths:Record<string,any>={home:<><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M9.5 20v-6h5v6"/></>,check:<><path d="M9 11l2 2 4-4"/><path d="M5 4h14v16H5z"/><path d="M8 7h8"/></>,history:<><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></>,manage:<><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></>,profile:<><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></>,logout:<><path d="M10 5H5v14h5"/><path d="M13 8l4 4-4 4"/><path d="M17 12H9"/></>,students:<><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c.5-4 3-6 6-6s5.5 2 6 6"/><path d="M14 15c3-.5 6 1 7 5"/></>,present:<><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></>,absent:<><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></>,classes:<><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></>,calendar:<><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4m8-4v4M3 10h18"/></>,settings:<><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></>,school:<><path d="m3 10 9-5 9 5-9 5-9-5Z"/><path d="M7 13v4c3 2 7 2 10 0v-4"/><path d="M21 10v6"/></>};return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]||paths.home}</svg>}
 
 function PrivacyPage({isAdmin}:{isAdmin:boolean}){const[policy,setPolicy]=useState(""),[requests,setRequests]=useState<any[]>([]),[message,setMessage]=useState("");async function review(id:number,status:string){try{await api("/api/privacy/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});setRequests(await api("/api/privacy/requests"));setMessage("Request status updated.")}catch(e:any){setMessage(e.message)}}useEffect(()=>{api("/api/privacy").then(r=>setPolicy(r.policy)).catch(e=>setMessage(e.message));if(isAdmin)api("/api/privacy/requests").then(setRequests).catch(e=>setMessage(e.message))},[isAdmin]);async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();try{const f=new FormData(e.currentTarget);await api("/api/privacy/requests",{method:"POST",body:JSON.stringify({type:f.get("type"),details:f.get("details")})});setMessage("Request received. Contact your school administrator for follow-up.");(e.currentTarget as HTMLFormElement).reset()}catch(x:any){setMessage(x.message)}}return <div className="card sectionCard"><h2>Privacy and data requests</h2><p>{policy||"Loading privacy information…"}</p><p className="settingsHint">This is a draft notice and does not replace the official privacy policy.</p><form onSubmit={submit}><label>Request type<select name="type"><option value="ACCESS">Access my data</option><option value="CORRECTION">Request correction</option><option value="ERASURE">Request erasure</option></select></label><label>Details<textarea name="details" maxLength={2000} required/></label><button className="primaryAction">Submit request</button></form>{message&&<p role="status">{message}</p>}{isAdmin&&<section><h3>School privacy requests</h3>{requests.map(r=><div className="row" key={r.id}>{r.request_type} · {r.status} · {r.created_at} {r.status!=="COMPLETED"&&r.status!=="DENIED"&&<button type="button" onClick={()=>review(r.id,"IN_REVIEW")}>Review</button>}</div>)}</section>}</div>}

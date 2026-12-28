@@ -7,6 +7,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import androidx.core.content.pm.PackageInfoCompat
+import java.io.File
+import java.security.MessageDigest
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -22,6 +27,7 @@ class UpdateManager(private val context: Context) {
   private var updateDownloadId: Long = -1L
   private var pendingUrl: String? = null
   private var pendingVersion: String? = null
+  private var pendingDigest: String? = null
   private var updatePromptShowing = false
 
   fun checkForUpdate(manual: Boolean = false) {
@@ -54,24 +60,32 @@ class UpdateManager(private val context: Context) {
 
         val assets = release.optJSONArray("assets") ?: return@thread
         var apkUrl: String? = null
+        var apkDigest: String? = null
         for (i in 0 until assets.length()) {
           val asset = assets.getJSONObject(i)
           val name = asset.optString("name")
           if (name.endsWith(".apk", ignoreCase = true)) {
             apkUrl = asset.optString("browser_download_url")
+            apkDigest = asset.optString("digest")
             break
           }
         }
         if (apkUrl.isNullOrBlank() || !apkUrl.startsWith("https://github.com/${BuildConfig.GITHUB_REPO}/releases/download/")) return@thread
 
+        val expectedDigest = apkDigest?.takeIf { Regex("sha256:[0-9a-fA-F]{64}").matches(it) }
+        if (expectedDigest == null) {
+          if (manual) notifyUser("This release does not supply an update checksum.")
+          return@thread
+        }
+
         (context as? MainActivity)?.runOnUiThread {
-          if (updatePromptShowing || (context as MainActivity).isFinishing) return@runOnUiThread
+          if (updatePromptShowing || updateDownloadId != -1L || (context as MainActivity).isFinishing) return@runOnUiThread
           updatePromptShowing = true
           AlertDialog.Builder(context)
             .setTitle("Update available")
             .setMessage("A newer build is available: $latestTag (build ${remoteBuild ?: "unknown"}). Installed build: ${BuildConfig.VERSION_CODE}. Download and install?")
             .setNegativeButton("Later") { _, _ -> updatePromptShowing = false }
-            .setPositiveButton("Update") { _, _ -> updatePromptShowing = false; startDownload(apkUrl, latestTag) }
+            .setPositiveButton("Update") { _, _ -> updatePromptShowing = false; startDownload(apkUrl, latestTag, expectedDigest.substringAfter(":")) }
             .setOnCancelListener { updatePromptShowing = false }
             .show()
         }
@@ -87,12 +101,13 @@ class UpdateManager(private val context: Context) {
     }
   }
 
-  private fun startDownload(url: String, version: String) {
+  private fun startDownload(url: String, version: String, digest: String) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
       !context.packageManager.canRequestPackageInstalls()
     ) {
       pendingUrl = url
       pendingVersion = version
+      pendingDigest = digest
       Toast.makeText(context, "Allow installs from this app to continue the update.", Toast.LENGTH_LONG).show()
       val intent = Intent(
         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -104,65 +119,111 @@ class UpdateManager(private val context: Context) {
 
     pendingUrl = null
     pendingVersion = null
-    val fileName = "SchoolAttendance-$version.apk"
+    pendingDigest = null
+    val fileName = "SchoolAttendance-${java.util.UUID.randomUUID()}.apk"
+    val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: run {
+      notifyUser("Update storage is unavailable.")
+      return
+    }
     val request = DownloadManager.Request(Uri.parse(url))
       .setTitle("School Attendance update")
       .setDescription("Downloading version $version")
       .setMimeType("application/vnd.android.package-archive")
       .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-      .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+      .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
 
     try { updateDownloadId = downloads.enqueue(request) } catch (_: Exception) {
       Toast.makeText(context, "Could not start update download.", Toast.LENGTH_LONG).show()
       return
     }
-    registerCompletionReceiver()
+    registerCompletionReceiver(File(directory, fileName),digest)
     Toast.makeText(context, "Update download started.", Toast.LENGTH_SHORT).show()
   }
 
   fun resumePendingUpdate() {
     val url = pendingUrl ?: return
     val version = pendingVersion ?: return
+    val digest = pendingDigest ?: return
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
       context.packageManager.canRequestPackageInstalls()
     ) {
-      startDownload(url, version)
+      startDownload(url, version, digest)
     }
   }
 
-  private fun registerCompletionReceiver() {
+  private fun registerCompletionReceiver(file: File, expectedDigest: String) {
+    val downloadId = updateDownloadId
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(receiverContext: Context?, intent: Intent?) {
-        if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
-        if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) != updateDownloadId) return
-
-        try {
-          context.unregisterReceiver(this)
-        } catch (_: Exception) {}
-
-        val query = DownloadManager.Query().setFilterById(updateDownloadId)
-        downloads.query(query)?.use { cursor ->
-          if (!cursor.moveToFirst()) return
-          val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-          if (status != DownloadManager.STATUS_SUCCESSFUL) {
-            Toast.makeText(context, "Update download failed.", Toast.LENGTH_LONG).show()
-            return
+        if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE ||
+            intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) != downloadId) return
+        val status = downloads.query(DownloadManager.Query().setFilterById(downloadId))?.use { cursor ->
+          if (cursor.moveToFirst()) cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) else null
+        }
+        if (status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) return
+        context.unregisterReceiver(this)
+        if (status == DownloadManager.STATUS_FAILED) {
+          downloads.remove(downloadId)
+          updateDownloadId = -1L
+          notifyUser("Update download failed.")
+          return
+        }
+        val pending = goAsync()
+        thread {
+          try {
+            val apkUri = downloads.getUriForDownloadedFile(downloadId)
+            if (apkUri == null || !verifyApk(file,expectedDigest)) {
+              downloads.remove(downloadId)
+              notifyUser("Update rejected. The APK checksum, package, version, or signing certificate did not match.")
+            } else {
+              (context as? MainActivity)?.runOnUiThread {
+                val install = Intent(Intent.ACTION_VIEW).apply {
+                  setDataAndType(apkUri,"application/vnd.android.package-archive")
+                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                try { context.startActivity(install) }
+                catch (_: Exception) { notifyUser("Could not open the package installer.") }
+              }
+            }
+          } catch (_: Exception) {
+            downloads.remove(downloadId)
+            notifyUser("Could not verify the downloaded update.")
+          } finally {
+            (context as? MainActivity)?.runOnUiThread { updateDownloadId = -1L }
+            pending.finish()
           }
         }
-
-        val apkUri = downloads.getUriForDownloadedFile(updateDownloadId) ?: return
-        val install = Intent(Intent.ACTION_VIEW).apply {
-          setDataAndType(apkUri, "application/vnd.android.package-archive")
-          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(install)
       }
     }
 
     val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
     ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
   }
+
+  @Suppress("DEPRECATION")
+  private fun verifyApk(file: File, expectedDigest: String): Boolean {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+      val buffer = ByteArray(64 * 1024)
+      while (true) {
+        val size = input.read(buffer)
+        if (size < 0) break
+        digest.update(buffer,0,size)
+      }
+    }
+    if (!digest.digest().joinToString("") { "%02x".format(it) }.equals(expectedDigest,true)) return false
+    val pm = context.packageManager
+    val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+    val candidate = pm.getPackageArchiveInfo(file.absolutePath,flags) ?: return false
+    if (candidate.packageName != context.packageName || PackageInfoCompat.getLongVersionCode(candidate) <= BuildConfig.VERSION_CODE) return false
+    val installed = pm.getPackageInfo(context.packageName,flags)
+    val installedSigners = signers(installed)
+    return installedSigners.isNotEmpty() && installedSigners == signers(candidate)
+  }
+
+  @Suppress("DEPRECATION")
+  private fun signers(info: PackageInfo) =
+    (if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures)?.toSet().orEmpty()
 
   private fun isNewer(latest: String, current: String): Boolean {
     val a = latest.split(".", "-", "_").mapNotNull { it.toIntOrNull() }

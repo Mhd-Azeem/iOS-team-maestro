@@ -7,6 +7,7 @@ export default function PlatformOwnerPortal(){
   // Intentionally memory-only: no owner token in localStorage, sessionStorage or APK settings.
   const[token,setToken]=useState("");
   const[password,setPassword]=useState("");
+  const[code,setCode]=useState("");
   const[busy,setBusy]=useState(false);
   const[error,setError]=useState("");
   const[overview,setOverview]=useState<Totals|null>(null);
@@ -40,7 +41,7 @@ export default function PlatformOwnerPortal(){
   useEffect(()=>{void load()},[load]);
   async function signIn(e:FormEvent<HTMLFormElement>){
     e.preventDefault();setBusy(true);setError("");
-    try{const data=await request("/api/owner/login","POST",{password},"");setToken(data.token);setPassword("")}
+    try{const data=await request("/api/owner/login","POST",{password,code},"");setToken(data.token);setPassword("");setCode("")}
     catch(e:any){setError(e.message)}
     finally{setBusy(false)}
   }
@@ -55,7 +56,7 @@ export default function PlatformOwnerPortal(){
   const fmt=(date:string)=>date?new Date(date.replace(" ","T")+"Z").toLocaleDateString():"—";
   return <main className="ownerPortal">
     <header className="ownerHeader"><div className="ownerLogo">M</div><div><strong>Maestro</strong><small>Platform Owner Console</small></div><span className="ownerHeaderSpace"/>{token&&<button className="ownerOutline" onClick={()=>void signOut()}>Sign out</button>}</header>
-    {!token?<section className="ownerLogin"><div className="ownerLoginIcon">M</div><span className="ownerEyebrow">Restricted access</span><h1>Platform owner sign in</h1><p>Manage registered schools and verification requests. This is separate from school administrator accounts.</p><form onSubmit={signIn}><label>Owner password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={10} required/></label>{error&&<p className="ownerError" role="alert">{error}</p>}<button className="ownerPrimary" disabled={busy||!password}>{busy?"Signing in…":"Secure sign in"}</button></form><small>Owner credentials must be configured on the Cloudflare Worker before this portal can be used.</small></section>
+    {!token?<section className="ownerLogin"><div className="ownerLoginIcon">M</div><span className="ownerEyebrow">Restricted access</span><h1>Platform owner sign in</h1><p>Manage registered schools and verification requests. This is separate from school administrator accounts.</p><form onSubmit={signIn}><label>Owner password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={10} required/></label><label>Authenticator code<input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={e=>setCode(e.target.value)}/></label>{error&&<p className="ownerError" role="alert">{error}</p>}<button className="ownerPrimary" disabled={busy||!password}>{busy?"Signing in…":"Secure sign in"}</button></form><small>Owner credentials must be configured on the Cloudflare Worker before this portal can be used.</small></section>
     :<div className="ownerBody">
       <div className="ownerIntro"><div><span className="ownerEyebrow">Overview</span><h1>School management</h1><p>Review and manage schools across Maestro without opening their student records.</p></div><button className="ownerOutline" disabled={busy} onClick={()=>void load()}>↻ Refresh</button></div>
       {notice&&<p className="ownerNotice" role="status">{notice}</p>}{error&&<p className="ownerError" role="alert">{error}</p>}

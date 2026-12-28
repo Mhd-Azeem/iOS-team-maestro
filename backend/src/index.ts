@@ -6,6 +6,7 @@ export interface Env {
   PLATFORM_ALLOWED_ORIGIN?: string;
   PLATFORM_OWNER_PASSWORD_SALT?: string;
   PLATFORM_OWNER_PASSWORD_HASH?: string;
+  PLATFORM_OWNER_TOTP_SECRET?: string;
 }
 
 type Auth = {
