@@ -341,6 +341,8 @@ export default {
         const [updated] = await env.DB.batch([
           env.DB.prepare("UPDATE users SET password_hash=?,password_salt=?,force_password_change=0 WHERE id=? AND school_id=? AND password_hash=? AND force_password_change=1")
             .bind(hash,salt,auth.userId,auth.schoolId,user.password_hash),
+          env.DB.prepare(`INSERT INTO audit_logs(school_id,user_id,action,target_type,target_id)
+            SELECT ?,?,'PASSWORD_CHANGED','user',? WHERE changes()=1`).bind(auth.schoolId,auth.userId,String(auth.userId)),
           env.DB.prepare("DELETE FROM sessions WHERE user_id=? AND school_id=? AND changes()=1").bind(auth.userId,auth.schoolId)
         ]);
         if (!updated.meta.changes) return fail("Credentials changed. Sign in again.", 409);
@@ -697,16 +699,19 @@ export default {
              VALUES(?,?,?,?,?,'TEACHER',1)`
           ).bind(auth.schoolId, fullName, username, hash, salt)
         ];
-        // Class assignments require the inserted user ID; query it only after creation.
-        const result = await env.DB.batch(statements);
-        const newId = Number(result[0].meta.last_row_id);
-        if (!newId) return fail("Teacher creation failed.", 500);
-        if (classIds.length) await env.DB.batch(classIds.map((classId) =>
-          env.DB.prepare(
+        for (const classId of classIds) {
+          statements.push(env.DB.prepare(
             `INSERT INTO teacher_class_assignments(school_id,teacher_id,class_id)
-             VALUES(?,?,?)`
-          ).bind(auth.schoolId, newId, classId)
-        ));
+             VALUES(?,(SELECT id FROM users WHERE username=? AND school_id=?),?)`
+          ).bind(auth.schoolId,username,auth.schoolId,classId));
+        }
+        statements.push(env.DB.prepare(
+          `INSERT INTO audit_logs(school_id,user_id,action,target_type,target_id)
+           VALUES(?,?,'TEACHER_CREATED','user',(SELECT id FROM users WHERE username=? AND school_id=?))`
+        ).bind(auth.schoolId,auth.userId,username,auth.schoolId));
+        const [created] = await env.DB.batch(statements);
+        const newId = Number(created.meta.last_row_id);
+        if (!newId) return fail("Teacher creation failed.", 500);
         return json({ id: newId }, 201);
       }
 
@@ -725,13 +730,13 @@ export default {
 
         const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
         const hash = await passwordHash(password, salt);
-        await env.DB.prepare(
-          "UPDATE users SET password_hash=?,password_salt=?,force_password_change=1 WHERE id=? AND school_id=?"
-        ).bind(hash, salt, teacherId, auth.schoolId).run();
-
-        await env.DB.prepare(
-          "DELETE FROM sessions WHERE user_id=? AND school_id=?"
-        ).bind(teacherId, auth.schoolId).run();
+        await env.DB.batch([
+          env.DB.prepare("UPDATE users SET password_hash=?,password_salt=?,force_password_change=1 WHERE id=? AND school_id=? AND role='TEACHER'")
+            .bind(hash,salt,teacherId,auth.schoolId),
+          env.DB.prepare("DELETE FROM sessions WHERE user_id=? AND school_id=?").bind(teacherId,auth.schoolId),
+          env.DB.prepare("INSERT INTO audit_logs(school_id,user_id,action,target_type,target_id) VALUES(?,?,'TEACHER_PASSWORD_RESET','user',?)")
+            .bind(auth.schoolId,auth.userId,String(teacherId))
+        ]);
 
         return json({ ok: true });
       }

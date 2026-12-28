@@ -30,6 +30,10 @@ test("an isolated backup restores school approvals and attendance history", asyn
       INSERT INTO attendance_changes(school_id,record_id,old_status,new_status,changed_by,reason)
         VALUES(1,1,'ABSENT','PRESENT',1,'Fixture correction');
     `);
+    assert.throws(() => source.exec(`
+      INSERT INTO attendance_records(school_id,session_id,student_id,status)
+        VALUES(2,1,1,'ABSENT');
+    `),/school_relationship_mismatch/);
     const file = join(folder,"backup.sqlite");
     await backup(source,file);
     restored = new DatabaseSync(file,{readOnly:true});
