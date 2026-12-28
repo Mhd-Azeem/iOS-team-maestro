@@ -1,6 +1,6 @@
 import ReportsPage from "./ReportsPage";
 import PlatformOwnerPortal from "./PlatformOwnerPortal";
-import {FormEvent,useEffect,useState} from "react";
+import {FormEvent,useEffect,useRef,useState} from "react";
 const API=import.meta.env.VITE_API_BASE_URL||"http://localhost:8787";
 async function api(path:string,options:RequestInit={}){const token=localStorage.getItem("sat_token"),headers=new Headers(options.headers||{});headers.set("Content-Type","application/json");if(token)headers.set("Authorization","Bearer "+token);const r=await fetch(API+path,{...options,headers}),d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Request failed.");return d}
 async function prepareLogo(file:File):Promise<string>{
@@ -38,16 +38,16 @@ declare global {interface Window {MaestroAndroid?:{checkForUpdates:()=>void;getB
 
 type C={id:number;display_name:string;grade_id:number};type S={id:number;admission_number:string;full_name:string;grade_id:number|null;class_id:number|null;grade_name?:string|null;class_name?:string|null};
 export default function App(){return window.location.hash==="#platform"?<PlatformOwnerPortal/>:<SchoolApp/>}
-function SchoolApp(){const[language,setLanguage]=useState<MaestroLanguage>(()=>(localStorage.getItem("maestro_language") as MaestroLanguage)||"en");const t=(key:string)=>translations[language]?.[key]||translations.en[key]||key;const[ready,setReady]=useState<boolean|null>(null),[me,setMe]=useState<any>(null),[error,setError]=useState(""),[page,setPage]=useState("home"),[dash,setDash]=useState<any>(null),[classes,setClasses]=useState<C[]>([]),[students,setStudents]=useState<S[]>([]),[success,setSuccess]=useState("");
+function SchoolApp(){const[registration,setRegistration]=useState<{siteKey:string|null;host:string|null}>({siteKey:null,host:null});const[language,setLanguage]=useState<MaestroLanguage>(()=>(localStorage.getItem("maestro_language") as MaestroLanguage)||"en");const t=(key:string)=>translations[language]?.[key]||translations.en[key]||key;const[ready,setReady]=useState<boolean|null>(null),[me,setMe]=useState<any>(null),[error,setError]=useState(""),[page,setPage]=useState("home"),[dash,setDash]=useState<any>(null),[classes,setClasses]=useState<C[]>([]),[students,setStudents]=useState<S[]>([]),[success,setSuccess]=useState("");
 useEffect(()=>{localStorage.setItem("maestro_language",language);document.documentElement.lang=language},[language]);
-async function boot(){setError("");setReady(null);const s=await api("/api/public/status");setReady(s.initialized);if(localStorage.getItem("sat_token"))try{const m=await api("/api/me");const localLogo=localStorage.getItem("sat_logo_"+m.school.id);const logoScale=Number(localStorage.getItem("sat_logo_scale_"+m.school.id)||"100");if(localLogo!==null)m.school={...m.school,logo_url:localLogo||null};m.school={...m.school,logo_scale:logoScale};setMe(m);document.documentElement.style.setProperty("--primary",m.school.primary_color||"#008759")}catch{localStorage.removeItem("sat_token")}}
+async function boot(){setError("");setReady(null);const s=await api("/api/public/status");setReady(s.initialized);setRegistration({siteKey:s.turnstileSiteKey,host:s.registrationHost});if(localStorage.getItem("sat_token"))try{const m=await api("/api/me");const localLogo=localStorage.getItem("sat_logo_"+m.school.id);const logoScale=Number(localStorage.getItem("sat_logo_scale_"+m.school.id)||"100");if(localLogo!==null)m.school={...m.school,logo_url:localLogo||null};m.school={...m.school,logo_scale:logoScale};setMe(m);document.documentElement.style.setProperty("--primary",m.school.primary_color||"#008759")}catch{localStorage.removeItem("sat_token")}}
 useEffect(()=>{boot().catch(e=>setError(e?.message||"Unable to connect to the attendance server."))},[]);useEffect(()=>{if(me&&!me.user.force_password_change){api("/api/dashboard").then(setDash);api("/api/classes").then(setClasses)}},[me]);useEffect(()=>{document.documentElement.scrollLeft=0;document.body.scrollLeft=0;window.scrollTo({left:0,top:window.scrollY,behavior:"auto"})},[page]);
-async function setup(e:FormEvent<HTMLFormElement>){e.preventDefault();setError("");const f=new FormData(e.currentTarget),password=String(f.get("password")||""),confirm=String(f.get("confirmPassword")||"");if(password!==confirm){setError("Passwords do not match.");return}try{const d=await api("/api/register",{method:"POST",body:JSON.stringify({schoolName:f.get("schoolName"),shortName:f.get("shortName"),motto:f.get("motto"),appName:f.get("appName"),adminName:f.get("adminName"),username:f.get("username"),password})});if(d.status==="PENDING"){setError("School registration received. Your account will be available after verification and approval.");return}if(!d.token)throw new Error("Registration did not return a valid session.");localStorage.setItem("sat_token",d.token);await boot()}catch(x:any){setError(x.message)}}
+async function setup(e:FormEvent<HTMLFormElement>){e.preventDefault();setError("");const f=new FormData(e.currentTarget),password=String(f.get("password")||""),confirm=String(f.get("confirmPassword")||"");if(password!==confirm){setError("Passwords do not match.");return}try{const d=await api("/api/register",{method:"POST",body:JSON.stringify({schoolName:f.get("schoolName"),shortName:f.get("shortName"),motto:f.get("motto"),appName:f.get("appName"),adminName:f.get("adminName"),username:f.get("username"),password,turnstileToken:f.get("cf-turnstile-response")})});if(d.status==="PENDING"){setError("School registration received. Your account will be available after verification and approval.");return}if(!d.token)throw new Error("Registration did not return a valid session.");localStorage.setItem("sat_token",d.token);await boot()}catch(x:any){setError(x.message)}}
 async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);try{const d=await api("/api/login",{method:"POST",body:JSON.stringify({username:f.get("username"),password:f.get("password")})});localStorage.setItem("sat_token",d.token);await boot()}catch(x:any){setError(x.message)}}
 async function logout(){try{await api("/api/logout",{method:"POST"})}catch{}localStorage.removeItem("sat_token");setMe(null)}
 async function chooseClass(id:number){setStudents(id?await api("/api/students?class_id="+id):[])}
 if(ready===null)return <div className="splash">{error?<div><h2>Connection problem</h2><p>{error}</p><button onClick={()=>boot().catch(e=>setError(e?.message||"Unable to connect to the attendance server."))}>Retry</button></div>:<div>Loading…</div>}</div>;
-if(!me)return <AuthPortal initialized={!!ready} error={error} onLogin={login} onRegister={setup}/>;
+if(!me)return <AuthPortal initialized={!!ready} error={error} onLogin={login} onRegister={setup} registration={registration}/>;
 if(me.user.force_password_change)return <div className="auth"><div className="card authcard">
   <h2>Change your temporary password</h2>
   {error&&<div className="error">{error}</div>}
@@ -75,8 +75,10 @@ return <div className="shell"><aside><div className="school"><div className="sch
 {page==="attendance"&&isTeacher&&<TeacherAttendancePortal classes={classes} students={students} chooseClass={chooseClass} done={m=>{setSuccess(m);api("/api/dashboard").then(setDash)}}/>}
 {page==="history"&&<History/>}{page==="reports"&&isAdmin&&<ReportsPage api={api}/>}{page==="students"&&isAdmin&&<StudentsPage classes={classes} done={m=>{setSuccess(m);api("/api/dashboard").then(setDash)}}/>}{page==="settings"&&<SettingsPage isAdmin={isAdmin} canReviewPrivacy={["SUPER_ADMIN","SCHOOL_ADMIN"].includes(me.user.role)} classes={classes} school={me.school} refresh={()=>api("/api/classes").then(setClasses)} onSchoolUpdated={school=>setMe((current:any)=>({...current,school}))} done={m=>setSuccess(m)} language={language} setLanguage={setLanguage}/>}
 {page==="profile"&&<div className="card profileCard"><div className="profileAvatar">{me.user.full_name.slice(0,1).toUpperCase()}</div><h2>{me.user.full_name}</h2><p className="muted">@{me.user.username}</p><span className="rolePill">{me.user.role.replaceAll("_"," ")}</span><button className="secondaryDanger" onClick={logout}><Icon name="logout"/> Logout</button></div>}</main><div className="bottom">{nav.map(n=><button className={page===n[0]?"active":""} onClick={()=>setPage(n[0])} key={n[0]}><Icon name={n[2]}/><span>{n[1]}</span></button>)}</div>{success&&<div className="modalbg"><div className="modal"><b>✓</b><h2>Submitted Successfully</h2><p>{success}</p><button onClick={()=>setSuccess("")}>OK</button></div></div>}</div>}
-function AuthPortal({initialized,error,onLogin,onRegister}:{initialized:boolean;error:string;onLogin:(e:FormEvent<HTMLFormElement>)=>void;onRegister:(e:FormEvent<HTMLFormElement>)=>void}){
-  const[tab,setTab]=useState<"login"|"register">(initialized?"login":"register");
+function AuthPortal({initialized,error,onLogin,onRegister,registration}:{initialized:boolean;error:string;registration:{siteKey:string|null;host:string|null};onLogin:(e:FormEvent<HTMLFormElement>)=>void;onRegister:(e:FormEvent<HTMLFormElement>)=>void}){
+  const[tab,setTab]=useState<"login"|"register">(initialized&&window.location.hash!=="#register"?"login":"register");
+  const [widgetKey,setWidgetKey]=useState(0);
+  const hostedRegistration=registration.host && registration.host!==window.location.hostname;
   return <div className="auth">
     <div className="authGlow one"/><div className="authGlow two"/>
     <div className="brand"><div className="brandIcon"><Icon name="school"/></div><h1>School Attendance</h1><p>Simple · Smart · Reliable</p></div>
@@ -91,7 +93,9 @@ function AuthPortal({initialized,error,onLogin,onRegister}:{initialized:boolean;
         <label>Username<input name="username" autoComplete="username" required/></label>
         <label>Password<input name="password" type="password" autoComplete="current-password" required/></label>
         <button className="primaryAction">Login</button><p className="settingsHint">Administrator forgot your password? Contact the verified platform support team. Self-service email recovery will be enabled only after secure server verification is ready.</p>
-      </form>:<form onSubmit={onRegister}>
+      </form>:hostedRegistration?<p>Complete school verification on the school attendance website. <a href={`https://${registration.host}/#register`} target="_blank" rel="noopener noreferrer">Open registration</a></p>:<form onSubmit={async e=>{
+        try{await onRegister(e)}finally{if(registration.siteKey)setWidgetKey(key=>key+1)}
+      }}>
         <div className="authTitle"><span className="eyebrow">New school</span><h2>Register</h2><p>Request school verification. Access is enabled only after administrator approval.</p></div>
         <label>School Name<input name="schoolName" required/></label>
         <label>Short Name <span className="optionalText">Optional</span><input name="shortName"/></label>
@@ -101,10 +105,47 @@ function AuthPortal({initialized,error,onLogin,onRegister}:{initialized:boolean;
         <label>Username<input name="username" autoComplete="username" required/></label>
         <label>Password<input name="password" type="password" minLength={10} autoComplete="new-password" required/></label>
         <label>Confirm Password<input name="confirmPassword" type="password" minLength={6} autoComplete="new-password" required/></label>
+        {registration.siteKey&&<RegistrationChallenge key={widgetKey} siteKey={registration.siteKey}/>}
         <button className="primaryAction">Register School</button>
       </form>}
     </div>
   </div>
+}
+type Turnstile = {
+  render: (container:HTMLElement, options:{sitekey:string;action:string})=>string;
+  remove: (widgetId:string)=>void;
+};
+let turnstileScript:Promise<Turnstile>|undefined;
+function loadTurnstile():Promise<Turnstile>{
+  if(turnstileScript)return turnstileScript;
+  turnstileScript=new Promise<Turnstile>((resolve,reject)=>{
+    const script=document.createElement("script");
+    script.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async=true;
+    script.onload=()=>{
+      const api=(window as Window&{turnstile?:Turnstile}).turnstile;
+      if(api)resolve(api);else reject(new Error("Verification failed to load."));
+    };
+    script.onerror=()=>{script.remove();reject(new Error("Verification failed to load."))};
+    document.head.appendChild(script);
+  }).catch(error=>{turnstileScript=undefined;throw error});
+  return turnstileScript;
+}
+function RegistrationChallenge({siteKey}:{siteKey:string}){
+  const box=useRef<HTMLDivElement>(null);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    let active=true;
+    let widgetId:string|undefined;
+    let turnstile:Turnstile|undefined;
+    loadTurnstile().then(api=>{
+      if(!active||!box.current)return;
+      turnstile=api;
+      widgetId=api.render(box.current,{sitekey:siteKey,action:"school_registration"});
+    }).catch(()=>{if(active)setError("Verification could not load. Refresh and try again.")});
+    return ()=>{active=false;if(widgetId)turnstile?.remove(widgetId)};
+  },[siteKey]);
+  return <><div ref={box}/>{error&&<p role="alert">{error}</p>}</>;
 }
 function Card({t,v,icon}:{t:string,v:any,icon:string}){return <div className="card stat"><div className="statTop"><div className="statIcon"><Icon name={icon}/></div><span>{t}</span></div><strong>{v}</strong><small>Today</small></div>}
 function TeacherAttendancePortal({classes,students,chooseClass,done}:{classes:C[];students:S[];chooseClass:(id:number)=>void;done:(message:string)=>void}){

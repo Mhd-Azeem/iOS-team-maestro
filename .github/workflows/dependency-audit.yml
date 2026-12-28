@@ -1,0 +1,30 @@
+name: Dependency audit
+on:
+  pull_request:
+    paths:
+      - 'backend/package*.json'
+      - 'web/package*.json'
+      - '.github/workflows/dependency-audit.yml'
+  schedule:
+    - cron: '35 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [backend, web]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm audit --audit-level=high
+        working-directory: ${{ matrix.directory }}

@@ -7,6 +7,9 @@ export interface Env {
   PLATFORM_OWNER_PASSWORD_SALT?: string;
   PLATFORM_OWNER_PASSWORD_HASH?: string;
   PLATFORM_OWNER_TOTP_SECRET?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET?: string;
+  TURNSTILE_HOSTNAME?: string;
 }
 
 type Auth = {
@@ -146,6 +149,12 @@ function schoolClock() {
   return {date: local.slice(0,10), time: local.slice(11,16)};
 }
 
+function validAttendanceDate(date: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(date + "T00:00:00Z");
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === date;
+}
+
 function isAdmin(auth: Auth): boolean {
   return ["SUPER_ADMIN", "SCHOOL_ADMIN"].includes(auth.role);
 }
@@ -166,6 +175,27 @@ async function classAllowed(env: Env, auth: Auth, classId: number): Promise<bool
 
 async function registerSchool(req: Request, env: Env): Promise<Response> {
   const b = await requestBody(req);
+  if (env.TURNSTILE_SECRET || env.TURNSTILE_SITE_KEY || env.TURNSTILE_HOSTNAME) {
+    if (!env.TURNSTILE_SECRET || !env.TURNSTILE_SITE_KEY || !env.TURNSTILE_HOSTNAME) {
+      return fail("School verification is temporarily unavailable.",503);
+    }
+    const token = b.turnstileToken;
+    if (typeof token !== "string" || !token || token.length > 2048) return fail("Complete school registration verification.",403);
+    try {
+      const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{
+        method:"POST",
+        body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:token}),
+        signal:AbortSignal.timeout(5000)
+      });
+      if (!response.ok) return fail("School verification is temporarily unavailable.",503);
+      const verification = await response.json<{success?:boolean;hostname?:string;action?:string}>();
+      if (!verification.success || verification.hostname !== env.TURNSTILE_HOSTNAME || verification.action !== "school_registration") {
+        return fail("Verification could not be confirmed. Refresh and try again.",403);
+      }
+    } catch {
+      return fail("School verification is temporarily unavailable.",503);
+    }
+  }
   const schoolName = String(b.schoolName || "").trim();
   const adminName = String(b.adminName || "").trim();
   const username = String(b.username || "").trim();
@@ -248,7 +278,7 @@ export default {
 
       if (path === "/api/public/status" && req.method === "GET") {
         const row = await env.DB.prepare("SELECT COUNT(*) count FROM schools WHERE active=1").first<{count:number}>();
-        return json({ initialized: (row?.count || 0) > 0, registrationOpen: true });
+        return json({ initialized: (row?.count || 0) > 0, registrationOpen: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null, registrationHost: env.TURNSTILE_HOSTNAME || null });
       }
 
       if (path === "/api/privacy" && req.method === "GET") {
@@ -729,9 +759,7 @@ export default {
         }
 
         const date = String(b.date || "").trim();
-        const parsedDate = new Date(date + "T00:00:00Z");
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsedDate.getTime()) ||
-            parsedDate.toISOString().slice(0,10) !== date) return fail("A valid attendance date is required.");
+        if (!validAttendanceDate(date)) return fail("A valid attendance date is required.");
         const now = schoolClock();
         if (date > now.date) return fail("Attendance cannot be submitted for a future date.");
         const policy = await env.DB.prepare("SELECT submission_deadline,allow_attendance_edit FROM school_settings WHERE school_id=?")
@@ -794,34 +822,34 @@ export default {
           return fail("You do not have permission to submit this class.", 403);
         }
         const date = String(b.date || "").trim();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("A valid attendance date is required.");
+        if (!validAttendanceDate(date)) return fail("A valid attendance date is required.");
         const periods = Array.isArray(b.periods) ? b.periods : [];
         const allowedStatuses = new Set(["ARRIVED","DELAYED","RELIEF","NO TEACHER PRESENTED"]);
-        const periodSettings = await env.DB.prepare("SELECT period_count FROM school_settings WHERE school_id=?").bind(auth.schoolId).first<{period_count:number}>();
+        const periodSettings = await env.DB.prepare("SELECT period_count,submission_deadline,allow_attendance_edit FROM school_settings WHERE school_id=?").bind(auth.schoolId).first<{period_count:number;submission_deadline:string|null;allow_attendance_edit:number}>();
+        const now = schoolClock();
+        if (date > now.date) return fail("Attendance cannot be submitted for a future date.");
+        if (periodSettings?.submission_deadline && (date < now.date || now.time >= periodSettings.submission_deadline)) {
+          return fail("The attendance submission deadline has passed.",409);
+        }
         const periodCount = periodSettings?.period_count || 9;
         if (periods.length !== periodCount) return fail("Teacher attendance must be recorded for all configured periods.");
         if (periods.some((p:any, i:number) => Number(p.period) !== i + 1 || !allowedStatuses.has(String(p.status)))) {
           return fail("Select a valid teacher attendance status for every period.");
         }
-        for (const period of periods) {
-          await env.DB.prepare(
-            `INSERT INTO teacher_period_attendance(school_id,class_id,date,period,status,submitted_by)
-             VALUES(?,?,?,?,?,?)
-             ON CONFLICT(school_id,class_id,date,period)
-             DO UPDATE SET status=excluded.status,submitted_by=excluded.submitted_by,updated_at=CURRENT_TIMESTAMP`
-          ).bind(
-            auth.schoolId,
-            classId,
-            date,
-            Number(period.period),
-            String(period.status),
-            auth.userId
-          ).run();
-        }
+        const statements = periods.map((period:any) => env.DB.prepare(
+          `INSERT INTO teacher_period_attendance(school_id,class_id,date,period,status,submitted_by)
+           VALUES(?,?,?,?,?,?) ON CONFLICT(school_id,class_id,date,period)
+           DO UPDATE SET status=excluded.status,submitted_by=excluded.submitted_by,updated_at=CURRENT_TIMESTAMP`
+        ).bind(auth.schoolId,classId,date,Number(period.period),String(period.status),auth.userId));
+        statements.push(env.DB.prepare(
+          "INSERT INTO audit_logs(school_id,user_id,action,target_type,target_id,new_values) VALUES(?,?,?,?,?,?)"
+        ).bind(auth.schoolId,auth.userId,"TEACHER_PERIOD_ATTENDANCE_SUBMITTED","class",String(classId),JSON.stringify({date,periodCount})));
+        await env.DB.batch(statements);
         return json({ ok: true });
       }
 
       if ((path === "/api/reports/preview" || path === "/api/reports") && req.method === "GET") {
+        if (!await reserveAttempt(env, "report", String(auth.userId), 60)) return fail("Report limit reached. Try again later.",429);
         try {
           const report=await readAttendanceReport(env.DB,auth,url.searchParams);
           if('error' in report)return fail(report.error || "Report failed.",report.status);
