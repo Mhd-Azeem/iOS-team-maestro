@@ -267,7 +267,7 @@ export default {
 
     const url = new URL(req.url);
     const origin = req.headers.get("origin");
-    if(origin && env.PLATFORM_ALLOWED_ORIGIN && origin !== env.PLATFORM_ALLOWED_ORIGIN) return fail("Origin not allowed.",403);
+    if(origin && env.PLATFORM_ALLOWED_ORIGIN && origin !== env.PLATFORM_ALLOWED_ORIGIN && origin !== "https://appassets.androidplatform.net") return fail("Origin not allowed.",403);
     const path = url.pathname;
     const clientIp = req.headers.get("cf-connecting-ip") || "unknown";
 
