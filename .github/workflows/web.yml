@@ -4,6 +4,9 @@ on:
     paths: ["web/**"]
   pull_request:
     paths: ["web/**"]
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest

@@ -11,10 +11,12 @@ on:
       - ".github/workflows/android-release.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   signed-release:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,7 +62,9 @@ jobs:
       - name: Restore permanent keystore
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: echo "$KEYSTORE_B64" | base64 -d > android/release.keystore
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 -d > android/release.keystore
 
       - name: Build signed release APK
         working-directory: android
@@ -82,6 +86,10 @@ jobs:
 
           ./gradlew clean assembleRelease
 
+      - name: Remove signing material
+        if: always()
+        run: rm -f android/release.keystore
+
       - name: Read app version
         id: version
         shell: bash
@@ -92,6 +100,15 @@ jobs:
           echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
           cp android/app/build/outputs/apk/release/app-release.apk "SchoolAttendance-v$VERSION_NAME-build$BUILD_NUMBER.apk"
 
+      - name: Verify and checksum the release APK
+        env:
+          APK: SchoolAttendance-v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}.apk
+        run: |
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          "$apksigner" verify --min-sdk-version 24 --verbose --print-certs "$APK"
+          sha256sum "$APK" > "$APK.sha256"
+
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
@@ -100,4 +117,6 @@ jobs:
           body: |
             Android build number: ${{ steps.version.outputs.build_number }}
             Signed production APK.
-          files: SchoolAttendance-v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}.apk
+          files: |
+            SchoolAttendance-v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}.apk
+            SchoolAttendance-v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}.apk.sha256
