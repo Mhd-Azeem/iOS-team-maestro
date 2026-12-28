@@ -1,6 +1,6 @@
 import ReportsPage from "./ReportsPage";
 import PlatformOwnerPortal from "./PlatformOwnerPortal";
-import {FormEvent,useEffect,useState} from "react";
+import {FormEvent,useEffect,useRef,useState} from "react";
 const API=import.meta.env.VITE_API_BASE_URL||"http://localhost:8787";
 async function api(path:string,options:RequestInit={}){const token=localStorage.getItem("sat_token"),headers=new Headers(options.headers||{});headers.set("Content-Type","application/json");if(token)headers.set("Authorization","Bearer "+token);const r=await fetch(API+path,{...options,headers}),d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Request failed.");return d}
 async function prepareLogo(file:File):Promise<string>{
@@ -38,24 +38,47 @@ declare global {interface Window {MaestroAndroid?:{checkForUpdates:()=>void;getB
 
 type C={id:number;display_name:string;grade_id:number};type S={id:number;admission_number:string;full_name:string;grade_id:number|null;class_id:number|null;grade_name?:string|null;class_name?:string|null};
 export default function App(){return window.location.hash==="#platform"?<PlatformOwnerPortal/>:<SchoolApp/>}
-function SchoolApp(){const[language,setLanguage]=useState<MaestroLanguage>(()=>(localStorage.getItem("maestro_language") as MaestroLanguage)||"en");const t=(key:string)=>translations[language]?.[key]||translations.en[key]||key;const[ready,setReady]=useState<boolean|null>(null),[me,setMe]=useState<any>(null),[error,setError]=useState(""),[page,setPage]=useState("home"),[dash,setDash]=useState<any>(null),[classes,setClasses]=useState<C[]>([]),[students,setStudents]=useState<S[]>([]),[success,setSuccess]=useState("");
+function SchoolApp(){const[registration,setRegistration]=useState<{siteKey:string|null;host:string|null}>({siteKey:null,host:null});const[language,setLanguage]=useState<MaestroLanguage>(()=>(localStorage.getItem("maestro_language") as MaestroLanguage)||"en");const t=(key:string)=>translations[language]?.[key]||translations.en[key]||key;const[ready,setReady]=useState<boolean|null>(null),[me,setMe]=useState<any>(null),[error,setError]=useState(""),[page,setPage]=useState("home"),[dash,setDash]=useState<any>(null),[classes,setClasses]=useState<C[]>([]),[students,setStudents]=useState<S[]>([]),[success,setSuccess]=useState("");
 useEffect(()=>{localStorage.setItem("maestro_language",language);document.documentElement.lang=language},[language]);
-async function boot(){setError("");setReady(null);const s=await api("/api/public/status");setReady(s.initialized);if(localStorage.getItem("sat_token"))try{const m=await api("/api/me");const localLogo=localStorage.getItem("sat_logo_"+m.school.id);const logoScale=Number(localStorage.getItem("sat_logo_scale_"+m.school.id)||"100");if(localLogo!==null)m.school={...m.school,logo_url:localLogo||null};m.school={...m.school,logo_scale:logoScale};setMe(m);document.documentElement.style.setProperty("--primary",m.school.primary_color||"#008759")}catch{localStorage.removeItem("sat_token")}}
-useEffect(()=>{boot().catch(e=>setError(e?.message||"Unable to connect to the attendance server."))},[]);useEffect(()=>{if(me){api("/api/dashboard").then(setDash);api("/api/classes").then(setClasses)}},[me]);useEffect(()=>{document.documentElement.scrollLeft=0;document.body.scrollLeft=0;window.scrollTo({left:0,top:window.scrollY,behavior:"auto"})},[page]);
-async function setup(e:FormEvent<HTMLFormElement>){e.preventDefault();setError("");const f=new FormData(e.currentTarget),password=String(f.get("password")||""),confirm=String(f.get("confirmPassword")||"");if(password!==confirm){setError("Passwords do not match.");return}try{const d=await api("/api/register",{method:"POST",body:JSON.stringify({schoolName:f.get("schoolName"),shortName:f.get("shortName"),motto:f.get("motto"),appName:f.get("appName"),adminName:f.get("adminName"),username:f.get("username"),password})});if(d.status==="PENDING"){setError("School registration received. Your account will be available after verification and approval.");return}if(!d.token)throw new Error("Registration did not return a valid session.");localStorage.setItem("sat_token",d.token);await boot()}catch(x:any){setError(x.message)}}
+async function boot(){setError("");setReady(null);const s=await api("/api/public/status");setReady(s.initialized);setRegistration({siteKey:s.turnstileSiteKey,host:s.registrationHost});if(localStorage.getItem("sat_token"))try{const m=await api("/api/me");const localLogo=localStorage.getItem("sat_logo_"+m.school.id);const logoScale=Number(localStorage.getItem("sat_logo_scale_"+m.school.id)||"100");if(localLogo!==null)m.school={...m.school,logo_url:localLogo||null};m.school={...m.school,logo_scale:logoScale};setMe(m);document.documentElement.style.setProperty("--primary",m.school.primary_color||"#008759")}catch{localStorage.removeItem("sat_token")}}
+useEffect(()=>{boot().catch(e=>setError(e?.message||"Unable to connect to the attendance server."))},[]);useEffect(()=>{if(me&&!me.user.force_password_change){api("/api/dashboard").then(setDash);api("/api/classes").then(setClasses)}},[me]);useEffect(()=>{document.documentElement.scrollLeft=0;document.body.scrollLeft=0;window.scrollTo({left:0,top:window.scrollY,behavior:"auto"})},[page]);
+async function setup(e:FormEvent<HTMLFormElement>){e.preventDefault();setError("");const f=new FormData(e.currentTarget),password=String(f.get("password")||""),confirm=String(f.get("confirmPassword")||"");if(password!==confirm){setError("Passwords do not match.");return}try{const d=await api("/api/register",{method:"POST",body:JSON.stringify({schoolName:f.get("schoolName"),shortName:f.get("shortName"),motto:f.get("motto"),appName:f.get("appName"),adminName:f.get("adminName"),username:f.get("username"),password,turnstileToken:f.get("cf-turnstile-response")})});if(d.status==="PENDING"){setError("School registration received. Your account will be available after verification and approval.");return}if(!d.token)throw new Error("Registration did not return a valid session.");localStorage.setItem("sat_token",d.token);await boot()}catch(x:any){setError(x.message)}}
 async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);try{const d=await api("/api/login",{method:"POST",body:JSON.stringify({username:f.get("username"),password:f.get("password")})});localStorage.setItem("sat_token",d.token);await boot()}catch(x:any){setError(x.message)}}
 async function logout(){try{await api("/api/logout",{method:"POST"})}catch{}localStorage.removeItem("sat_token");setMe(null)}
 async function chooseClass(id:number){setStudents(id?await api("/api/students?class_id="+id):[])}
 if(ready===null)return <div className="splash">{error?<div><h2>Connection problem</h2><p>{error}</p><button onClick={()=>boot().catch(e=>setError(e?.message||"Unable to connect to the attendance server."))}>Retry</button></div>:<div>Loading…</div>}</div>;
-if(!me)return <AuthPortal initialized={!!ready} error={error} onLogin={login} onRegister={setup}/>;
-const isAdmin=["SUPER_ADMIN","SCHOOL_ADMIN","SECTION_HEAD"].includes(me.user.role);const isTeacher=me.user.role==="TEACHER";const nav=[["home",t("home"),"home"],...(isTeacher?[["attendance",t("attendance"),"check"]]:[]),["history",t("history"),"history"],...(isAdmin?[["students",t("students"),"students"],["reports",t("reports"),"history"],["settings",t("settings"),"settings"]]:[]),["profile",t("profile"),"profile"]];
+if(!me)return <AuthPortal initialized={!!ready} error={error} onLogin={login} onRegister={setup} registration={registration}/>;
+if(me.user.force_password_change)return <div className="auth"><div className="card authcard">
+  <h2>Change your temporary password</h2>
+  {error&&<div className="error">{error}</div>}
+  <form onSubmit={async e=>{
+    e.preventDefault();
+    const values=new FormData(e.currentTarget);
+    setError("");
+    if(values.get("newPassword")!==values.get("confirmPassword")){setError("Passwords do not match.");return}
+    try{
+      await api("/api/password/change",{method:"POST",body:JSON.stringify(Object.fromEntries(values))});
+      localStorage.removeItem("sat_token");
+      setMe(null);
+      setError("Password changed. Sign in with your new password.");
+    }catch(e){setError(e instanceof Error?e.message:"Password change failed.")}
+  }}>
+    <label>Temporary password<input name="currentPassword" type="password" autoComplete="current-password" required maxLength={128}/></label>
+    <label>New password<input name="newPassword" type="password" autoComplete="new-password" required minLength={10} maxLength={128}/></label>
+    <label>Confirm new password<input name="confirmPassword" type="password" autoComplete="new-password" required minLength={10} maxLength={128}/></label>
+    <button type="submit">Change password</button><button type="button" onClick={logout}>Sign out</button>
+  </form>
+</div></div>;
+const isAdmin=["SUPER_ADMIN","SCHOOL_ADMIN"].includes(me.user.role);const isTeacher=me.user.role==="TEACHER";const nav=[["home",t("home"),"home"],...(isTeacher?[["attendance",t("attendance"),"check"]]:[]),["history",t("history"),"history"],...(isAdmin?[["students",t("students"),"students"],["reports",t("reports"),"history"],["settings",t("settings"),"settings"]]:[]),["profile",t("profile"),"profile"]];
 return <div className="shell"><aside><div className="school"><div className="schoolmark">{me.school.logo_url?<img src={me.school.logo_url} alt="School logo" style={{width:(me.school.logo_scale||100)+"%",height:(me.school.logo_scale||100)+"%"}}/>:(me.school.short_name||me.school.name).slice(0,2).toUpperCase()}</div><div><b>{me.school.name}</b><small>{me.school.app_name}</small></div></div><nav>{nav.map(n=><button className={page===n[0]?"active":""} onClick={()=>setPage(n[0])} key={n[0]}><Icon name={n[2]}/><span>{n[1]}</span></button>)}</nav><button className="logoutBtn" onClick={logout}><Icon name="logout"/><span>Logout</span></button></aside><main><header className="pageHead"><div><span className="eyebrow">{me.school.short_name||"School Attendance"}</span><h1>{page[0].toUpperCase()+page.slice(1)}</h1><p>{me.user.full_name} · {me.user.role.replaceAll("_"," ")}</p></div><div className="avatar">{me.user.full_name.slice(0,1).toUpperCase()}</div></header>{error&&<div className="error">{error}</div>}
 {page==="home"&&<><section className="hero"><div className="heroMark">{me.school.logo_url?<img src={me.school.logo_url} alt="School logo" style={{width:(me.school.logo_scale||100)+"%",height:(me.school.logo_scale||100)+"%"}}/>:(me.school.short_name||me.school.name).slice(0,2).toUpperCase()}</div><div className="heroText"><span className="eyebrow light">Welcome back</span><h2>{me.school.app_name}</h2><p>{me.school.motto||me.school.name}</p></div><div className="heroBadge"><Icon name="calendar"/><span>{new Date().toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"})}</span></div></section><div className="stats"><Card t="Total Students" v={dash?.totalStudents||0} icon="students"/><Card t="Present Today" v={dash?.presentToday||0} icon="present"/><Card t="Absent Today" v={dash?.absentToday||0} icon="absent"/><Card t="Submitted" v={dash?(dash.submitted+"/"+dash.totalClasses):"0/0"} icon="classes"/></div><div className="card sectionCard"><div className="sectionTitle"><div><span className="eyebrow">Today</span><h3>Class Status</h3></div><span className="countPill">{classes.length} classes</span></div>{classes.length?classes.map(c=>{const pending=dash?.pending?.some((x:any)=>x.id===c.id);return <div className="row classRow" key={c.id}><div className="classIdentity"><span className="classDot">{c.display_name.slice(0,2)}</span><span>{c.display_name}</span></div><span className={pending?"status pending":"status done"}>{pending?"Not submitted":"Submitted"}</span></div>}):<div className="emptyState"><Icon name="classes"/><b>No classes yet</b><span>Set up grades and classes from Settings.</span></div>}</div></>}
 {page==="attendance"&&isTeacher&&<TeacherAttendancePortal classes={classes} students={students} chooseClass={chooseClass} done={m=>{setSuccess(m);api("/api/dashboard").then(setDash)}}/>}
 {page==="history"&&<History/>}{page==="reports"&&isAdmin&&<ReportsPage api={api}/>}{page==="students"&&isAdmin&&<StudentsPage classes={classes} done={m=>{setSuccess(m);api("/api/dashboard").then(setDash)}}/>}{page==="settings"&&<SettingsPage isAdmin={isAdmin} canReviewPrivacy={["SUPER_ADMIN","SCHOOL_ADMIN"].includes(me.user.role)} classes={classes} school={me.school} refresh={()=>api("/api/classes").then(setClasses)} onSchoolUpdated={school=>setMe((current:any)=>({...current,school}))} done={m=>setSuccess(m)} language={language} setLanguage={setLanguage}/>}
 {page==="profile"&&<div className="card profileCard"><div className="profileAvatar">{me.user.full_name.slice(0,1).toUpperCase()}</div><h2>{me.user.full_name}</h2><p className="muted">@{me.user.username}</p><span className="rolePill">{me.user.role.replaceAll("_"," ")}</span><button className="secondaryDanger" onClick={logout}><Icon name="logout"/> Logout</button></div>}</main><div className="bottom">{nav.map(n=><button className={page===n[0]?"active":""} onClick={()=>setPage(n[0])} key={n[0]}><Icon name={n[2]}/><span>{n[1]}</span></button>)}</div>{success&&<div className="modalbg"><div className="modal"><b>✓</b><h2>Submitted Successfully</h2><p>{success}</p><button onClick={()=>setSuccess("")}>OK</button></div></div>}</div>}
-function AuthPortal({initialized,error,onLogin,onRegister}:{initialized:boolean;error:string;onLogin:(e:FormEvent<HTMLFormElement>)=>void;onRegister:(e:FormEvent<HTMLFormElement>)=>void}){
-  const[tab,setTab]=useState<"login"|"register">(initialized?"login":"register");
+function AuthPortal({initialized,error,onLogin,onRegister,registration}:{initialized:boolean;error:string;registration:{siteKey:string|null;host:string|null};onLogin:(e:FormEvent<HTMLFormElement>)=>void;onRegister:(e:FormEvent<HTMLFormElement>)=>void}){
+  const[tab,setTab]=useState<"login"|"register">(initialized&&window.location.hash!=="#register"?"login":"register");
+  const [widgetKey,setWidgetKey]=useState(0);
+  const hostedRegistration=registration.host && registration.host!==window.location.hostname;
   return <div className="auth">
     <div className="authGlow one"/><div className="authGlow two"/>
     <div className="brand"><div className="brandIcon"><Icon name="school"/></div><h1>School Attendance</h1><p>Simple · Smart · Reliable</p></div>
@@ -70,7 +93,9 @@ function AuthPortal({initialized,error,onLogin,onRegister}:{initialized:boolean;
         <label>Username<input name="username" autoComplete="username" required/></label>
         <label>Password<input name="password" type="password" autoComplete="current-password" required/></label>
         <button className="primaryAction">Login</button><p className="settingsHint">Administrator forgot your password? Contact the verified platform support team. Self-service email recovery will be enabled only after secure server verification is ready.</p>
-      </form>:<form onSubmit={onRegister}>
+      </form>:hostedRegistration?<p>Complete school verification on the school attendance website. <a href={`https://${registration.host}/#register`} target="_blank" rel="noopener noreferrer">Open registration</a></p>:<form onSubmit={async e=>{
+        try{await onRegister(e)}finally{if(registration.siteKey)setWidgetKey(key=>key+1)}
+      }}>
         <div className="authTitle"><span className="eyebrow">New school</span><h2>Register</h2><p>Request school verification. Access is enabled only after administrator approval.</p></div>
         <label>School Name<input name="schoolName" required/></label>
         <label>Short Name <span className="optionalText">Optional</span><input name="shortName"/></label>
@@ -80,10 +105,47 @@ function AuthPortal({initialized,error,onLogin,onRegister}:{initialized:boolean;
         <label>Username<input name="username" autoComplete="username" required/></label>
         <label>Password<input name="password" type="password" minLength={10} autoComplete="new-password" required/></label>
         <label>Confirm Password<input name="confirmPassword" type="password" minLength={6} autoComplete="new-password" required/></label>
+        {registration.siteKey&&<RegistrationChallenge key={widgetKey} siteKey={registration.siteKey}/>}
         <button className="primaryAction">Register School</button>
       </form>}
     </div>
   </div>
+}
+type Turnstile = {
+  render: (container:HTMLElement, options:{sitekey:string;action:string})=>string;
+  remove: (widgetId:string)=>void;
+};
+let turnstileScript:Promise<Turnstile>|undefined;
+function loadTurnstile():Promise<Turnstile>{
+  if(turnstileScript)return turnstileScript;
+  turnstileScript=new Promise<Turnstile>((resolve,reject)=>{
+    const script=document.createElement("script");
+    script.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async=true;
+    script.onload=()=>{
+      const api=(window as Window&{turnstile?:Turnstile}).turnstile;
+      if(api)resolve(api);else reject(new Error("Verification failed to load."));
+    };
+    script.onerror=()=>{script.remove();reject(new Error("Verification failed to load."))};
+    document.head.appendChild(script);
+  }).catch(error=>{turnstileScript=undefined;throw error});
+  return turnstileScript;
+}
+function RegistrationChallenge({siteKey}:{siteKey:string}){
+  const box=useRef<HTMLDivElement>(null);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    let active=true;
+    let widgetId:string|undefined;
+    let turnstile:Turnstile|undefined;
+    loadTurnstile().then(api=>{
+      if(!active||!box.current)return;
+      turnstile=api;
+      widgetId=api.render(box.current,{sitekey:siteKey,action:"school_registration"});
+    }).catch(()=>{if(active)setError("Verification could not load. Refresh and try again.")});
+    return ()=>{active=false;if(widgetId)turnstile?.remove(widgetId)};
+  },[siteKey]);
+  return <><div ref={box}/>{error&&<p role="alert">{error}</p>}</>;
 }
 function Card({t,v,icon}:{t:string,v:any,icon:string}){return <div className="card stat"><div className="statTop"><div className="statIcon"><Icon name={icon}/></div><span>{t}</span></div><strong>{v}</strong><small>Today</small></div>}
 function TeacherAttendancePortal({classes,students,chooseClass,done}:{classes:C[];students:S[];chooseClass:(id:number)=>void;done:(message:string)=>void}){
@@ -110,7 +172,7 @@ function TeacherAttendancePortal({classes,students,chooseClass,done}:{classes:C[
 
 function TeacherPeriodAttendance({classId,done}:{classId:number;done:()=>void}){
   const[error,setError]=useState("");
-  const[date,setDate]=useState(new Date().toISOString().slice(0,10));
+  const[date,setDate]=useState(new Date(Date.now()+330*60_000).toISOString().slice(0,10));
   const[selections,setSelections]=useState<Record<number,string>>({});
   const[busy,setBusy]=useState(false);
   const statuses=[{value:"ARRIVED",label:"Arrived",symbol:"✓"},{value:"DELAYED",label:"Delayed",symbol:"◷"},{value:"RELIEF",label:"Relief",symbol:"↔"},{value:"NO TEACHER PRESENTED",label:"Not arrived",symbol:"✕"}];
@@ -139,7 +201,7 @@ function TeacherPeriodAttendance({classId,done}:{classId:number;done:()=>void}){
 }
 
 function Attendance({students,classes,done}:{students:S[];classes:C[];done:()=>void}){
-  const[classId,setClassId]=useState(0),[date,setDate]=useState(new Date().toISOString().slice(0,10)),[marks,setMarks]=useState<Record<number,string>>({}),[reason,setReason]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const[classId,setClassId]=useState(0),[date,setDate]=useState(new Date(Date.now()+330*60_000).toISOString().slice(0,10)),[marks,setMarks]=useState<Record<number,string>>({}),[reason,setReason]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
   const key="maestro_draft_"+classId+"_"+date;
   useEffect(()=>{setClassId(students[0]?.class_id||0)},[students]);
   useEffect(()=>{if(!classId)return;try{const saved=JSON.parse(localStorage.getItem(key)||"{}");setMarks(saved.marks||{});setReason(saved.reason||"")}catch{setMarks({});setReason("")}},[key,classId]);
@@ -350,8 +412,9 @@ function SettingsPage({isAdmin,canReviewPrivacy,classes,school,refresh,onSchoolU
       {error&&<div className="error">{error}</div>}
     </div>
 
-    <div className="settingsAccordionList">\n      <details className="settingsAccordion"><summary><span><Icon name="settings"/>Language / භාෂාව / மொழி</span><b>⌄</b></summary><div className="accordionBody"><label>App language<select value={language} onChange={e=>setLanguage(e.target.value as MaestroLanguage)}><option value="en">English</option><option value="si">සිංහල</option><option value="ta">தமிழ்</option></select></label><p className="settingsHint">Navigation translations are available now. Full form and report translations are being prepared.</p></div></details>\n      <details className="settingsAccordion"><summary><span><Icon name="settings"/>App updates</span><b>⌄</b></summary><div className="accordionBody"><p>Installed build: {window.MaestroAndroid?.getBuildNumber?.()??"Web version"}</p><button type="button" onClick={()=>window.MaestroAndroid?.checkForUpdates?.()??window.open("https://github.com/Mhd-Azeem/iOS-team-maestro/releases","_blank")}>Check for updates</button></div></details>
+    <div className="settingsAccordionList">\n      <details className="settingsAccordion"><summary><span><Icon name="settings"/>Language / භාෂාව / மொழி</span><b>⌄</b></summary><div className="accordionBody"><label>App language<select value={language} onChange={e=>setLanguage(e.target.value as MaestroLanguage)}><option value="en">English</option><option value="si">සිංහල</option><option value="ta">தமிழ்</option></select></label><p className="settingsHint">Navigation translations are available now. Full form and report translations are being prepared.</p></div></details>\n      <details className="settingsAccordion"><summary><span><Icon name="settings"/>App updates</span><b>⌄</b></summary><div className="accordionBody"><p>Installed build: {window.MaestroAndroid?.getBuildNumber?.()??"Web version"}</p><button type="button" onClick={()=>window.MaestroAndroid?.checkForUpdates ? window.MaestroAndroid.checkForUpdates() : window.open("https://github.com/Mhd-Azeem/iOS-team-maestro/releases","_blank","noopener,noreferrer")}>Check for updates</button></div></details>
       {isAdmin&&<div className="settingsGroupHeading"><span>School administration</span><small>Administrator only</small></div>}
+      {isAdmin&&<AttendancePolicySettings/>}
       {isAdmin&&<details className="settingsAccordion">
         <summary><span><Icon name="school"/>School Logo</span><b>⌄</b></summary>
         <div className="accordionBody brandingCard">
@@ -405,6 +468,39 @@ function SettingsPage({isAdmin,canReviewPrivacy,classes,school,refresh,onSchoolU
   </div>
 }
 
+function AttendancePolicySettings(){
+  const [deadline,setDeadline]=useState("");
+  const [allowEdit,setAllowEdit]=useState(true);
+  const [loaded,setLoaded]=useState(false);
+  const [message,setMessage]=useState("");
+  const [saving,setSaving]=useState(false);
+  useEffect(()=>{
+    api("/api/settings").then(settings=>{
+      setDeadline(settings.submission_deadline??"");
+      setAllowEdit(settings.allow_attendance_edit!==0);
+      setLoaded(true);
+    }).catch(e=>setMessage(e.message));
+  },[]);
+  return <details className="settingsAccordion">
+    <summary><span><Icon name="settings"/>Attendance locks</span><b>⌄</b></summary>
+    <form className="accordionBody" onSubmit={async e=>{
+      e.preventDefault();
+      setSaving(true);
+      setMessage("");
+      try{
+        await api("/api/settings",{method:"PATCH",body:JSON.stringify({submission_deadline:deadline,allow_attendance_edit:Number(allowEdit)})});
+        setMessage("Attendance settings saved.");
+      }catch(e){setMessage(e instanceof Error?e.message:"Settings could not be saved.")}
+      finally{setSaving(false)}
+    }}>
+      <label>Daily deadline (Sri Lanka time)<input type="time" value={deadline} disabled={!loaded} onChange={e=>setDeadline(e.target.value)}/></label>
+      <small>Leave the time blank to allow submissions for past dates.</small>
+      <label><input type="checkbox" checked={allowEdit} disabled={!loaded} onChange={e=>setAllowEdit(e.target.checked)}/> Allow corrections to submitted records</label>
+      <button disabled={!loaded||saving}>Save attendance settings</button>
+      {message&&<p role="status">{message}</p>}
+    </form>
+  </details>
+}
 function Icon({name}:{name:string}){const paths:Record<string,any>={home:<><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M9.5 20v-6h5v6"/></>,check:<><path d="M9 11l2 2 4-4"/><path d="M5 4h14v16H5z"/><path d="M8 7h8"/></>,history:<><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></>,manage:<><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></>,profile:<><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></>,logout:<><path d="M10 5H5v14h5"/><path d="M13 8l4 4-4 4"/><path d="M17 12H9"/></>,students:<><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c.5-4 3-6 6-6s5.5 2 6 6"/><path d="M14 15c3-.5 6 1 7 5"/></>,present:<><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></>,absent:<><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></>,classes:<><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></>,calendar:<><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4m8-4v4M3 10h18"/></>,settings:<><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></>,school:<><path d="m3 10 9-5 9 5-9 5-9-5Z"/><path d="M7 13v4c3 2 7 2 10 0v-4"/><path d="M21 10v6"/></>};return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]||paths.home}</svg>}
 
 function PrivacyPage({isAdmin}:{isAdmin:boolean}){const[policy,setPolicy]=useState(""),[requests,setRequests]=useState<any[]>([]),[message,setMessage]=useState("");async function review(id:number,status:string){try{await api("/api/privacy/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});setRequests(await api("/api/privacy/requests"));setMessage("Request status updated.")}catch(e:any){setMessage(e.message)}}useEffect(()=>{api("/api/privacy").then(r=>setPolicy(r.policy)).catch(e=>setMessage(e.message));if(isAdmin)api("/api/privacy/requests").then(setRequests).catch(e=>setMessage(e.message))},[isAdmin]);async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();try{const f=new FormData(e.currentTarget);await api("/api/privacy/requests",{method:"POST",body:JSON.stringify({type:f.get("type"),details:f.get("details")})});setMessage("Request received. Contact your school administrator for follow-up.");(e.currentTarget as HTMLFormElement).reset()}catch(x:any){setMessage(x.message)}}return <div className="card sectionCard"><h2>Privacy and data requests</h2><p>{policy||"Loading privacy information…"}</p><p className="settingsHint">This is a draft notice and does not replace the official privacy policy.</p><form onSubmit={submit}><label>Request type<select name="type"><option value="ACCESS">Access my data</option><option value="CORRECTION">Request correction</option><option value="ERASURE">Request erasure</option></select></label><label>Details<textarea name="details" maxLength={2000} required/></label><button className="primaryAction">Submit request</button></form>{message&&<p role="status">{message}</p>}{isAdmin&&<section><h3>School privacy requests</h3>{requests.map(r=><div className="row" key={r.id}>{r.request_type} · {r.status} · {r.created_at} {r.status!=="COMPLETED"&&r.status!=="DENIED"&&<button type="button" onClick={()=>review(r.id,"IN_REVIEW")}>Review</button>}</div>)}</section>}</div>}

@@ -19,7 +19,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.ValueCallback
 import android.webkit.WebView
-import android.webkit.JavascriptInterface
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,14 +39,13 @@ class MainActivity : AppCompatActivity() {
   private var pendingReportFile: File? = null
 
   inner class NativeBridge {
-    @JavascriptInterface fun checkForUpdates() {
+    fun checkForUpdates() {
       runOnUiThread {
         if (::updater.isInitialized && isOnline()) updater.checkForUpdate(true)
         else android.widget.Toast.makeText(this@MainActivity, "Connect to the internet to check for updates.", android.widget.Toast.LENGTH_LONG).show()
       }
     }
-    @JavascriptInterface fun getBuildNumber(): Int = BuildConfig.VERSION_CODE
-    @JavascriptInterface fun saveReportFile(fileName: String, mimeType: String, encodedData: String) {
+    fun saveReportFile(fileName: String, mimeType: String, encodedData: String) {
       try {
         if (encodedData.isEmpty() || encodedData.length > ReportFilePolicy.MAX_BASE64_CHARS) throw IllegalArgumentException("Report exceeds 12 MB limit")
         val bytes = Base64.decode(encodedData, Base64.DEFAULT)
@@ -118,6 +119,11 @@ class MainActivity : AppCompatActivity() {
       }
     }
 
+    val expiry = System.currentTimeMillis() - 60 * 60 * 1000
+    cacheDir.listFiles()?.filter {
+      it != pendingReportFile && it.name.startsWith("maestro-report-") && it.name.endsWith(".tmp") && it.lastModified() < expiry
+    }?.forEach { it.delete() }
+
     WindowCompat.setDecorFitsSystemWindows(window, false)
     WindowCompat.getInsetsController(window, window.decorView).apply {
       isAppearanceLightStatusBars = true
@@ -152,7 +158,35 @@ class MainActivity : AppCompatActivity() {
       .build()
 
     web.settings.javaScriptEnabled = true
-    web.addJavascriptInterface(NativeBridge(), "MaestroAndroid")
+    val bundledOrigin = "https://appassets.androidplatform.net"
+    val bridgeOrigins = setOf(bundledOrigin)
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+        WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+      val bridge = NativeBridge()
+      WebViewCompat.addWebMessageListener(web, "MaestroNative", bridgeOrigins) { _, message, _, isMainFrame, _ ->
+        val payload = message.data
+        if (!isMainFrame || payload == null || payload.length > ReportFilePolicy.MAX_BASE64_CHARS + 4096) {
+          return@addWebMessageListener
+        }
+        val command = try { JSONObject(payload) } catch (_: Exception) { return@addWebMessageListener }
+        when (command.optString("action")) {
+          "checkForUpdates" -> bridge.checkForUpdates()
+          "saveReportFile" -> bridge.saveReportFile(command.optString("name"), command.optString("mime"), command.optString("data"))
+        }
+      }
+      WebViewCompat.addDocumentStartJavaScript(web, """
+        if (window === window.top) {
+          window.MaestroAndroid = {
+            getBuildNumber: () => ${BuildConfig.VERSION_CODE},
+            checkForUpdates: () => MaestroNative.postMessage(JSON.stringify({action: "checkForUpdates"})),
+            saveReportFile: (name, mime, data) => MaestroNative.postMessage(JSON.stringify({action: "saveReportFile", name, mime, data}))
+          };
+        }
+      """.trimIndent(), bridgeOrigins)
+    }
+    web.settings.allowFileAccess = false
+    web.settings.allowContentAccess = false
+    web.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
     web.settings.domStorageEnabled = true
     web.settings.databaseEnabled = true
     web.settings.setSupportZoom(false)
@@ -162,7 +196,7 @@ class MainActivity : AppCompatActivity() {
     web.settings.loadWithOverviewMode = false
 
     CookieManager.getInstance().setAcceptCookie(true)
-    CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
 
     web.webChromeClient = object : WebChromeClient() {
       override fun onShowFileChooser(
@@ -195,8 +229,10 @@ class MainActivity : AppCompatActivity() {
 
       override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         val uri = request?.url ?: return false
-        if (uri.host == "appassets.androidplatform.net") return false
-        startActivity(Intent(Intent.ACTION_VIEW, uri))
+        if (uri.scheme == "https" && uri.host == "appassets.androidplatform.net" && uri.port in listOf(-1, 443)) return false
+        if (request?.isForMainFrame == true && uri.scheme in listOf("http", "https")) {
+          try { startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: android.content.ActivityNotFoundException) {}
+        }
         return true
       }
     }

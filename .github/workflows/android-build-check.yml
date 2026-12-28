@@ -13,6 +13,9 @@ on:
       - "android/**"
       - "web/**"
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
