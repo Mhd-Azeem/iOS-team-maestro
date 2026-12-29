@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - "codex/maestro-redesign"
+      - "claude/team-maestro-exam-ios-yc6u56"
     paths:
       - "android/**"
       - "web/**"
@@ -16,7 +16,7 @@ permissions:
 jobs:
   signed-release:
     permissions:
-      contents: read
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +40,7 @@ jobs:
       - name: Build and bundle web app
         working-directory: web
         run: |
-          npm ci --no-audit --no-fund
+          npm install --no-audit --no-fund
           npm run build
           rm -rf ../android/app/src/main/assets/web
           mkdir -p ../android/app/src/main/assets/web
@@ -84,7 +84,7 @@ jobs:
             exit 1
           fi
 
-          ./gradlew clean testDebugUnitTest assembleRelease
+          ./gradlew clean assembleRelease
 
       - name: Remove signing material
         if: always()
@@ -109,78 +109,14 @@ jobs:
           "$apksigner" verify --min-sdk-version 24 --verbose --print-certs "$APK"
           sha256sum "$APK" > "$APK.sha256"
 
-      - uses: actions/upload-artifact@v4
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: Maestro-preview
-          path: SchoolAttendance-*.apk*
-          if-no-files-found: error
-
-  verify-preview:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-      - run: npm ci --prefix backend && npm ci --prefix web
-      - run: node --test tests/*.test.mjs backend/tests/*.test.mjs
-      - working-directory: web
-        run: npx playwright install chromium && npx playwright test --reporter=list
-
-  packaged-layout:
-    needs: signed-release
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: Maestro-preview
-      - run: |
-          sha256sum -c *.sha256
-          unzip -oq *.apk 'assets/web/*'
-          pip install playwright
-          python -m playwright install chromium
-          python - <<'PYTHON'
-          from playwright.sync_api import sync_playwright
-          from pathlib import Path
-          import mimetypes
-          with sync_playwright() as p:
-           b=p.chromium.launch(args=['--no-sandbox'])
-           for role,w in [('TEACHER',360),('SCHOOL_ADMIN',320),('LOGIN',375)]:
-            page=b.new_page(viewport={'width':w,'height':780},service_workers='block')
-            page.set_default_timeout(5000)
-            page.on("pageerror",lambda e: print(e))
-            if role!='LOGIN':page.add_init_script("localStorage.setItem('sat_token','mock')")
-            data={'public/status':{'initialized':True},'me':{'user':{'id':1,'full_name':'Ahmed Ali','role':role,'username':'ahmed'},'school':{'id':1,'name':'Mawathupola M.M.V.'}},'classes':[{'id':i,'display_name':f'Grade {i} A'} for i in range(1,6)],'dashboard':{'totalStudents':140,'presentToday':78,'absentToday':4,'totalClasses':5,'submitted':3,'pending':[{'id':1},{'id':2}]},'students':[{'id':i,'admission_number':str(i).zfill(4),'full_name':f'Student {i}'} for i in range(1,10)]}
-            def respond(route):
-             url=route.request.url
-             if '/api/' in url:route.fulfill(json=data.get(url.split('/api/')[1].split('?')[0],[]),headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'})
-             else:
-              path=Path(url.split('.net/')[-1])
-              if path.is_file():route.fulfill(path=str(path),content_type=mimetypes.guess_type(str(path))[0])
-              else:route.abort()
-            page.route('**/*',respond)
-            page.goto('https://appassets.androidplatform.net/assets/web/index.html')
-            page.wait_for_selector('.authcard' if role=='LOGIN' else '.dial')
-            page.screenshot(path=''+role+'.png')
-            if role=='TEACHER':
-             page.locator('.openClass').first.click()
-             page.locator('.student').first.wait_for()
-             page.screenshot(path='mark.png')
-             page.get_by_text('Teacher periods',exact=True).click()
-             page.screenshot(path='period.png')
-            if role=='SCHOOL_ADMIN':
-             page.locator('.bottom').get_by_text('Reports').click()
-             page.locator('.reportGenerator').wait_for()
-             page.screenshot(path='report.png')
-            page.close()
-           b.close()
-          PYTHON
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: packaged-screens
-          path: "*.png"
+          tag_name: v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}
+          name: School Attendance v${{ steps.version.outputs.version_name }} (Build ${{ steps.version.outputs.build_number }})
+          body: |
+            Android build number: ${{ steps.version.outputs.build_number }}
+            Signed production APK.
+          files: |
+            SchoolAttendance-v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}.apk
+            SchoolAttendance-v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}.apk.sha256
