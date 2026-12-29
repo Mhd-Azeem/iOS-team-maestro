@@ -1,4 +1,5 @@
 import {test,expect, type Page} from '@playwright/test';
+test.use({serviceWorkers:"block"});
 
 async function setup(page:Page,role='TEACHER'){
   await page.setViewportSize({width:360,height:780});
@@ -15,7 +16,7 @@ async function setup(page:Page,role='TEACHER'){
     const url=new URL(route.request().url()),key=url.pathname.slice(5);
     const id=Number(url.searchParams.get('class_id'));
     const json=key==="students"?[1,2].map(n=>({id:id*10+n,class_id:id,admission_number:'A00'+n,full_name:'Student '+id+n})):routes[key]??[];
-    await route.fulfill({json,headers:{"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"*"}});
+    await route.fulfill({json,headers:{"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"Authorization, Content-Type"}});
   });
   await page.goto("/");
   await expect(page.locator(".dial")).toHaveText("50%");
