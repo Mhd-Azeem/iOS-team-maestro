@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - "claude/team-maestro-exam-ios-yc6u56"
+      - "codex/maestro-redesign"
     paths:
       - "android/**"
       - "web/**"
@@ -16,7 +16,7 @@ permissions:
 jobs:
   signed-release:
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +40,7 @@ jobs:
       - name: Build and bundle web app
         working-directory: web
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run build
           rm -rf ../android/app/src/main/assets/web
           mkdir -p ../android/app/src/main/assets/web
@@ -84,7 +84,7 @@ jobs:
             exit 1
           fi
 
-          ./gradlew clean assembleRelease
+          ./gradlew clean testDebugUnitTest assembleRelease
 
       - name: Remove signing material
         if: always()
@@ -109,14 +109,8 @@ jobs:
           "$apksigner" verify --min-sdk-version 24 --verbose --print-certs "$APK"
           sha256sum "$APK" > "$APK.sha256"
 
-      - name: Publish APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}
-          name: School Attendance v${{ steps.version.outputs.version_name }} (Build ${{ steps.version.outputs.build_number }})
-          body: |
-            Android build number: ${{ steps.version.outputs.build_number }}
-            Signed production APK.
-          files: |
-            SchoolAttendance-v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}.apk
-            SchoolAttendance-v${{ steps.version.outputs.version_name }}-build${{ steps.version.outputs.build_number }}.apk.sha256
+          name: Maestro-preview
+          path: SchoolAttendance-*.apk*
+          if-no-files-found: error
