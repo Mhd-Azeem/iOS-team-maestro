@@ -83,3 +83,18 @@ button:focus-visible,.attendanceChoice input:focus-visible+span{outline:3px soli
   input,select,textarea{font-size:16px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.shortLabel,.shell .reportIntro h2{display:none}
+.shell .teacherAttendancePage>.sectionCard:first-child{background:none;box-shadow:none;padding:0;border:none}
+.shell .teacherAttendancePage .attendanceTabs{margin:0;background:#e2eaf1}
+.shell .teacherAttendancePage .attendanceTabs button.active{background:#10334b;color:white}
+.shell .teacherAttendancePage .attendanceTabs button:not(.active){box-shadow:none}
+.shell .teacherAttendancePage .sectionCard>label:first-child{margin-top:0}
+.periodProgress{margin:12px 0}
+.auth .primaryAction+.settingsHint{margin-top:15px}
+@media(max-width:520px){
+  .periodRadioTable .wideLabel{display:none}
+  .periodRadioTable .shortLabel{display:inline}
+  .shell .periodRadioTable th:first-child{width:32px}
+  .shell .periodRadioTable thead th{padding:13px 1px;font-size:clamp(10px,3vw,12px)}
+  .shell .periodRadioTable thead th:last-child{width:25%}
+}

@@ -42,7 +42,8 @@ export default function App(){return window.location.hash==="#platform"?<Platfor
 function SchoolApp(){const[registration,setRegistration]=useState<{siteKey:string|null;host:string|null}>({siteKey:null,host:null});const[language,setLanguage]=useState<MaestroLanguage>(()=>(localStorage.getItem("maestro_language") as MaestroLanguage)||"en");const t=(key:string)=>translations[language]?.[key]||translations.en[key]||key;const[ready,setReady]=useState<boolean|null>(null),[me,setMe]=useState<any>(null),[error,setError]=useState(""),[page,setPage]=useState("home"),[dash,setDash]=useState<any>(null),[classes,setClasses]=useState<C[]>([]),[success,setSuccess]=useState("");
 useEffect(()=>{localStorage.setItem("maestro_language",language);document.documentElement.lang=language},[language]);
 async function boot(){setError("");setReady(null);const s=await api("/api/public/status");setReady(s.initialized);setRegistration({siteKey:s.turnstileSiteKey,host:s.registrationHost});if(localStorage.getItem("sat_token"))try{const m=await api("/api/me");const localLogo=localStorage.getItem("sat_logo_"+m.school.id);const logoScale=Number(localStorage.getItem("sat_logo_scale_"+m.school.id)||"100");if(localLogo!==null)m.school={...m.school,logo_url:localLogo||null};m.school={...m.school,logo_scale:logoScale};setMe(m);document.documentElement.style.setProperty("--primary",m.school.primary_color||"#008759")}catch{localStorage.removeItem("sat_token")}}
-useEffect(()=>{boot().catch(e=>setError(e?.message||"Unable to connect to the attendance server."))},[]);const [initialClass,setInitialClass]=useState(0);
+useEffect(()=>{boot().catch(e=>setError(e?.message||"Unable to connect to the attendance server."))},[]);
+const [initialClass,setInitialClass]=useState(0);
 const [loading,setLoading]=useState(false),[problem,setProblem]=useState("");
 const requestId=useRef(0);
 function openPage(next:string,id=0){
@@ -272,8 +273,6 @@ function TeacherAttendancePortal({classes,initialClass,scope,done}:{classes:C[];
   function selectClass(id:number){setSelectedClass(id)}
   return <div className="teacherAttendancePage">
     <div className="card sectionCard">
-      <div className="sectionTitle"><div><span className="eyebrow">Teacher only</span><h2>Attendance</h2></div><div className="sectionIcon"><Icon name="check"/></div></div>
-      <p className="settingsHint">Choose a register and class to begin.</p>
       <div className="segmented attendanceTabs">
         <button type="button" className={mode==="student"?"active":""} onClick={()=>setMode("student")}>Students</button>
         <button type="button" className={mode==="teacher"?"active":""} onClick={()=>setMode("teacher")}>Teacher periods</button>
@@ -293,7 +292,7 @@ function TeacherPeriodAttendance({classId,done}:{classId:number;done:()=>void}){
   const[date,setDate]=useState(new Date(Date.now()+330*60_000).toISOString().slice(0,10));
   const[selections,setSelections]=useState<Record<number,string>>({});
   const[busy,setBusy]=useState(false);
-  const statuses=[{value:"ARRIVED",label:"Arrived",symbol:"✓"},{value:"DELAYED",label:"Delayed",symbol:"◷"},{value:"RELIEF",label:"Relief",symbol:"↔"},{value:"NO TEACHER PRESENTED",label:"Not arrived",symbol:"✕"}];
+  const statuses=[{value:"ARRIVED",label:"Arrived",short:"Here"},{value:"DELAYED",label:"Delayed",short:"Late"},{value:"RELIEF",label:"Relief",short:"Relief"},{value:"NO TEACHER PRESENTED",label:"Not arrived",short:"Absent"}];
   useEffect(()=>{setSelections({});setError("")},[classId,date]);
   const completed=Object.keys(selections).length;
   async function send(e:FormEvent<HTMLFormElement>){
@@ -313,7 +312,7 @@ function TeacherPeriodAttendance({classId,done}:{classId:number;done:()=>void}){
     <label>Date<input type="date" name="date" value={date} onChange={e=>setDate(e.target.value)} required/></label>
     <div className="periodProgress"><b>{completed} of 9 periods marked</b><span>{completed===9?"Ready to submit":"Tap one option for each period"}</span></div>
     {error&&<div className="error" role="alert">{error}</div>}
-    <div className="periodTableScroll"><table className="periodRadioTable"><thead><tr><th scope="col">Period</th>{statuses.map(status=><th scope="col" key={status.value}>{status.label}</th>)}</tr></thead><tbody>{Array.from({length:9},(_,i)=><tr key={i+1}><th scope="row">Period {i+1}</th>{statuses.map(status=><td key={status.value}><label className="periodRadioCell"><input type="radio" name={"period_"+(i+1)} value={status.value} checked={selections[i+1]===status.value} onChange={()=>setSelections(current=>({...current,[i+1]:status.value}))} aria-label={"Period "+(i+1)+": "+status.label}/></label></td>)}</tr>)}</tbody></table></div>
+    <div className="periodTableScroll"><table className="periodRadioTable"><thead><tr><th scope="col"><span className="wideLabel">Period</span><span className="shortLabel" aria-label="Period">#</span></th>{statuses.map(status=><th scope="col" key={status.value}><span className="wideLabel">{status.label}</span><span className="shortLabel">{status.short}</span></th>)}</tr></thead><tbody>{Array.from({length:9},(_,i)=><tr key={i+1}><th scope="row"><span className="wideLabel">Period </span>{i+1}</th>{statuses.map(status=><td key={status.value}><label className="periodRadioCell"><input type="radio" name={"period_"+(i+1)} value={status.value} checked={selections[i+1]===status.value} onChange={()=>setSelections(current=>({...current,[i+1]:status.value}))} aria-label={"Period "+(i+1)+": "+status.label}/></label></td>)}</tr>)}</tbody></table></div>
     <button className="primaryAction" disabled={busy||completed!==9}><Icon name="check"/>{busy?"Submitting…":"Submit Teacher Attendance"}</button>
   </form>
 }
@@ -408,7 +407,7 @@ function StudentsPage({classes,done}:{classes:C[];done:(message:string)=>void}){
     }catch(x:any){setError(x.message)}
   }
 
-  const classOptions=(gradeId:number)=>gradeId?classes.filter(c=>c.grade_id===gradeId):classes;
+
 
   return <div className="studentManage">
     <div className="card sectionCard">

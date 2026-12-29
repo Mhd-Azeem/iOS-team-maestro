@@ -15,7 +15,6 @@ permissions:
 
 jobs:
   signed-release:
-    if: github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -116,7 +115,20 @@ jobs:
           path: SchoolAttendance-*.apk*
           if-no-files-found: error
 
+  verify-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci --prefix backend && npm ci --prefix web
+      - run: node --test tests/*.test.mjs backend/tests/*.test.mjs
+      - working-directory: web
+        run: npx playwright install chromium && npx playwright test --reporter=list
+
   packaged-layout:
+    needs: signed-release
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -126,8 +138,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Maestro-preview
-          run-id: 52628468537
-          github-token: ${{ github.token }}
       - run: |
           sha256sum -c *.sha256
           unzip -oq *.apk 'assets/web/*'

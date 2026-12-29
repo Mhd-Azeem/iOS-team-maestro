@@ -4,7 +4,7 @@ import {reportSections,reportTitles,summarizeAttendance,type ReportType} from '.
 type ClassOption={id:number;grade_id:number|null;display_name:string;grade_name?:string};
 type Report={rows:DetailedAttendanceRecord[];start:string;end:string;type:ReportType};
 export default function ReportsPage({api}:{api:(path:string)=>Promise<any>}){
-  const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
+  const today=()=>new Date(Date.now()+330*60_000).toISOString().slice(0,10);
   const[dates,setDates]=useState({start:today().slice(0,4)+'-01-01',end:today()});
   const[type,setType]=useState<ReportType>('attendance');
   const[classId,setClassId]=useState('0'),[gradeId,setGradeId]=useState('0');
