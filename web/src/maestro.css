@@ -1,0 +1,85 @@
+:root{
+  --bg:#f3f6fa;--text:#142940;--muted:#53677b;--line:#dfe7ef;
+  --primary-strong:#08675d;--primary-soft:#ddf6ed;--success:#087351;
+  --warning:#905000;--danger:#aa303e;
+  font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+body{font-variant-numeric:tabular-nums}
+button,input,select,textarea{border-radius:12px}
+button{box-shadow:none;background:var(--primary-strong);font-weight:700}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible,.attendanceChoice input:focus-visible+span{outline:3px solid #3784ea;outline-offset:2px}
+.card,.settingsAccordion,.ownerPanel{border:1px solid var(--line);border-radius:20px;box-shadow:0 3px 9px #18365105}
+.auth,.shell aside,.daily{background:linear-gradient(117deg,#10243e 10%,#103951 65%,#08635e);color:white}
+.auth{align-content:center;min-height:100dvh}
+.auth .authcard{color:var(--text);border-radius:24px;box-shadow:0 15px 48px #07152330}
+.auth .brandIcon,.shell .schoolmark{background:#bdf7e4;color:#0b4142;border-radius:18px}
+.authGlow.one,.authGlow.two{border:1px solid #ffffff24;background:transparent;filter:none;width:60vw;height:60vw}
+.shell aside{background:#10253d}
+.shell aside .school small,.shell aside nav button,.shell aside .logoutBtn{color:#c2d4e4}
+.shell aside nav button.active{color:#afffe5;background:#ffffff14;box-shadow:none}
+.shell .pageHead h1{font-size:clamp(21px,4vw,29px);line-height:1.2;overflow-wrap:anywhere;letter-spacing:-.035em}
+.pageHead>div{min-width:0}
+.pageHead p{font-size:12px;font-weight:550;overflow-wrap:anywhere}
+.shell .avatar{padding:0;flex:none;border-radius:16px;overflow:hidden;background:#fff;color:#174f51;border:1px solid var(--line);box-shadow:none}
+.shell .avatar img{display:block;place-self:center}
+.daily{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:clamp(18px,4vw,32px);border-radius:23px;position:relative;overflow:hidden;isolation:isolate}
+.daily:before{content:"";position:absolute;z-index:-1;width:430px;height:430px;top:-85px;right:-120px;border-radius:50%;background:repeating-radial-gradient(circle,transparent 0 21px,#92ffda12 22px 23px)}
+.dailyDate{display:flex;align-items:center;gap:7px;color:#a6f5df;font-size:13px;font-weight:650}
+.dailyDate .icon{width:17px;height:17px}
+.daily h2{font-size:clamp(38px,6vw,56px);letter-spacing:-.04em;line-height:1.12;margin:14px 0 4px}
+.daily h2 span{font-size:.6em;color:#c2d5e5;font-weight:500}
+.daily p{margin:0;color:#e0ebf6;font-size:13px}
+.dial{position:relative;display:grid;place-items:center;flex:none;width:clamp(86px,26vw,135px);aspect-ratio:1;font-size:clamp(19px,5vw,28px);letter-spacing:-.04em}
+.dial svg{position:absolute;inset:0;fill:none;stroke-width:7;width:100%}
+.metrics,.shortcuts,.filters{display:flex;gap:10px;margin:14px 0}
+.metrics{background:#fff;border:1px solid var(--line);border-radius:18px;padding:15px 0;gap:0}
+.metrics>div{flex:1;display:grid;justify-items:center;gap:2px;color:var(--muted);font-size:12px;font-weight:600}
+.metrics>div+div{border-left:1px solid var(--line)}
+.metrics strong{color:var(--text);font-size:23px;letter-spacing:-.035em}
+.metrics .icon{width:18px;height:18px;color:#4973ae}
+.metrics>div:nth-child(2) .icon{color:var(--success)}
+.metrics>div:last-child .icon{color:var(--danger)}
+.shortcuts button{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 8px;font-size:14px}
+.shortcuts button+button{background:#e0eaf4;color:#163755}
+.shortcuts .icon,.roster .icon{width:19px;height:19px;flex:none}
+.roster{margin-top:18px}
+.roster .sectionTitle{margin-bottom:4px}
+.linkBtn{color:var(--primary-strong);background:transparent;font-size:14px;padding:0 5px;min-height:44px}
+.filters{padding:4px;background:#eef2f7;border-radius:14px;gap:3px;margin:10px 0}
+.filters button{flex:auto;font-size:13px;background:none;color:#526175;min-height:40px;padding:0 5px;border-radius:10px}
+.filters button[aria-pressed=true]{background:white;color:#0a6456;box-shadow:0 1px 4px #10243e18}
+.roster input[type=search]{margin:4px 0 12px}
+.roster .row{gap:10px;overflow-wrap:anywhere}
+.openClass{background:none;color:var(--text);width:100%;text-align:left;border-radius:0}
+.openClass>span:last-child{font-size:23px;color:var(--muted)}
+.roster .classIdentity{margin-right:auto;font-size:15px;font-weight:650}
+.roster .classIdentity .icon{color:#527596}
+.roster .status{font-weight:700;flex:none}
+.attendanceForm fieldset{min-width:0;padding:0;margin:0;border:none}
+.tally{background:#edf5f7;padding:14px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;border-radius:14px;margin:14px 0;font-size:13px}
+.tally progress{width:100%;height:8px;accent-color:var(--primary-strong)}
+.tally small{color:#40576b;font-size:12px}
+.studentInfo b{white-space:normal;overflow-wrap:anywhere}
+.attendanceChoice span{min-height:44px}
+.presentChoice input:checked+span{background:#096852;color:#fff}
+.absentChoice input:checked+span{background:#a72f42;color:#fff}
+.shell .attendanceTabs{grid-template-columns:1fr 1fr}
+.shell .attendanceTabs button{padding:6px;font-size:14px}
+.shell .bottom{border-radius:20px;backdrop-filter:none;background:#fff;box-shadow:0 5px 24px #0d264020}
+.shell .bottom button{color:#506277;font-weight:650;overflow-wrap:anywhere}
+.shell .bottom button.active{background:#102d46;color:#b8ffe8;border-radius:14px}
+@media(max-width:520px){
+  .shell main{padding:18px 14px calc(114px + env(safe-area-inset-bottom))}
+  .shell .sectionCard,.auth .authcard{padding:16px}
+  .shell .sectionTitle h2{font-size:19px}
+  .shell .periodRadioTable{width:100%;min-width:0;table-layout:fixed}
+  .periodRadioTable thead th,.periodRadioTable tbody th{font-size:11px;white-space:normal;overflow-wrap:anywhere}
+  .periodRadioTable .periodRadioCell{min-width:0;min-height:46px}
+  .shell .student{gap:10px;padding:14px 3px}
+  .shell .bottom{left:7px;right:7px;max-width:none;padding:5px;gap:1px}
+  .shortcuts button,.filters button{font-size:12px}
+  .historyCounts{flex-wrap:wrap}
+  input,select,textarea{font-size:16px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

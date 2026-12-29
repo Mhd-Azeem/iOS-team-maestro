@@ -12,7 +12,7 @@ android {
     minSdk = 24
     targetSdk = 35
     versionCode = (System.getenv("MAESTRO_BUILD_NUMBER")?.toIntOrNull() ?: 11)
-    versionName = "1.0.10"
+    versionName = "1.1.0"
 
     val appUrl = (project.findProperty("APP_URL") as String?)
       ?: "https://appassets.androidplatform.net/assets/web/index.html"
