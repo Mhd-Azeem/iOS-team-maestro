@@ -1,0 +1,38 @@
+name: Publish verified Maestro 55
+on:
+  push:
+    branches: [codex/release-maestro-55]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Maestro-preview
+          run-id: 52629199175
+          github-token: ${{ github.token }}
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          apk=SchoolAttendance-v1.1.0-build55.apk
+          echo "67ad3043d53cc970d904f3cb83371facda2ec1411fed10d6970f6eb917cfea0d  $apk" > "$apk.sha256"
+          sha256sum -c "$apk.sha256"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$signer" verify --min-sdk-version 24 "$apk"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "v1.0.10-build50"
+          gh release create v1.1.0-build55 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --latest --title "School Attendance v1.1.0 (Build 55)" --notes-file - <<'NOTES'
+          Android build number: 55
+
+          - See pending classes and open a register directly from the dashboard.
+          - Search students by name or admission number and filter unmarked students.
+          - Filter attendance history by date, class or teacher.
+          - Reports now open using Sri Lankan school time.
+
+          Submit any unfinished attendance before updating. Older local drafts do not appear in the new per-account register.
+          NOTES
